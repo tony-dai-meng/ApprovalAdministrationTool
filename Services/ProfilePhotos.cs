@@ -22,16 +22,10 @@ namespace ApprovalAdministrationTool.Services
         private readonly ConcurrentDictionary<Guid, byte[]> photos = new ConcurrentDictionary<Guid, byte[]>();
 
         /// <summary>The photo already read for an Entra ID user, or null (none, or not read yet).</summary>
-        public byte[] Find(Guid? entraObjectId)
-        {
-            return entraObjectId.HasValue && photos.TryGetValue(entraObjectId.Value, out var photo) ? photo : null;
-        }
+        public byte[] Find(Guid? entraObjectId) => entraObjectId.HasValue && photos.TryGetValue(entraObjectId.Value, out var photo) ? photo : null;
 
         /// <summary>Whether every one of these users' photos has been looked for already.</summary>
-        public bool HasAll(IEnumerable<Guid?> entraObjectIds)
-        {
-            return entraObjectIds.Where(id => id.HasValue).All(id => photos.ContainsKey(id.Value));
-        }
+        public bool HasAll(IEnumerable<Guid?> entraObjectIds) => entraObjectIds.Where(id => id.HasValue).All(id => photos.ContainsKey(id.Value));
 
         /// <summary>Reads the photos not looked for yet, all at once, with a Microsoft Graph token.</summary>
         public async Task LoadAsync(IEnumerable<Guid?> entraObjectIds, string graphToken)

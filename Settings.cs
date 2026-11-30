@@ -3,9 +3,7 @@ using System.Collections.Generic;
 
 namespace ApprovalAdministrationTool
 {
-    /// <summary>
-    /// The tool's settings, saved by XrmToolBox's SettingsManager (Settings\ApprovalAdministrationTool.xml).
-    /// </summary>
+    /// <summary>The tool's settings, saved by XrmToolBox's SettingsManager (Settings\ApprovalAdministrationTool.xml).</summary>
     /// <remarks>
     /// This class must be XML serializable
     /// </remarks>
@@ -24,6 +22,12 @@ namespace ApprovalAdministrationTool
         /// current Windows user and base64-encoded. Tried first next session; the sign-in window opens only if it fails.
         /// </summary>
         public string TeamsApprovalsTokenCache { get; set; }
+
+        /// <summary>The admin's default reminder email subject, with placeholders such as [Title]; null for the tool's own.</summary>
+        public string ReminderSubject { get; set; }
+
+        /// <summary>The admin's default reminder email message (line breaks as "\n"), with placeholders; null for the tool's own.</summary>
+        public string ReminderMessage { get; set; }
 
         /// <summary>
         /// Rows assigned to the admin for an action and not yet given back. Each is added just before the row is assigned

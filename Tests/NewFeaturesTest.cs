@@ -17,7 +17,7 @@ using Label = System.Windows.Forms.Label;
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
 
 // Custom responses, approvals that wait for everyone, the System Administrator check, the record of borrowed rows,
-// and Remind (a Teams chat, or an email, through Microsoft Graph). Dataverse and the HTTP APIs are faked.
+// and Remind (an email through Microsoft Graph, worded from an editable template). Dataverse and the HTTP APIs are faked.
 
 class Http : HttpMessageHandler
 {
@@ -276,52 +276,78 @@ static class NewFeaturesTest
         var backRows = (System.Collections.IList)settingsType.GetProperty("BorrowedRows").GetValue(back);
         Check(backRows.Count == 1 && (Guid)rowType.GetProperty("RowId").GetValue(backRows[0]) == org.RBen, "borrowed rows are saved with the settings (XML) and read back");
 
-        // ---- Remind: a Teams chat (the existing one, else a new one), else an email
+        // ---- Remind: always an email from the admin's mailbox, worded from an editable template
         var remType = T("Services.ReminderService");
-        var adminAad = Guid.NewGuid(); var benAad = Guid.NewGuid();
+        var benAad = Guid.NewGuid();
         var rem = Activator.CreateInstance(remType, "GRAPH");
         var link = (string)remType.GetMethod("ReceivedApprovalsLink").Invoke(null, new object[] { "env-1" });
-        string lo = adminAad.ToString().ToLowerInvariant(), hi = benAad.ToString().ToLowerInvariant();
-        if (string.CompareOrdinal(lo, hi) > 0) { var t = lo; lo = hi; hi = t; }
+        string FillT(string template, bool html) => (string)remType.GetMethod("Fill").Invoke(null, new object[] { template, "Ben Smith", "Budget <Q3>", "Tony Dai", link, html });
+        string Const(string name) => (string)remType.GetField(name).GetValue(null);
         Http Graph(Action<Http> setup) { var h = new Http(); setup(h); remType.GetField("Http", F).SetValue(null, new HttpClient(h) { BaseAddress = new Uri("https://graph.microsoft.com") }); return h; }
-        object Remind() => remType.GetMethod("Send").Invoke(rem, new object[] { adminAad, benAad, "Budget <Q3>", "Please look\ntoday", link });
 
-        // The chat the two already share: posted in straight away, without needing Chat.Create.
-        var graph = Graph(h => { h.ExistingChat = "19:" + lo + "_" + hi + "@unq.gbl.spaces"; h.Refuse.Add("/v1.0/chats/19:abc"); h.Refuse.Add("/v1.0/me"); });
-        Check(Remind() == null, "a Teams chat is reported as sent (no warning)");
-        Check(graph.Log.SequenceEqual(new[] { "POST /v1.0/chats/19:" + lo + "_" + hi + "@unq.gbl.spaces/messages" }), "posts in the chat they already share, found from their two IDs: " + string.Join(" / ", graph.Log));
-        Check(graph.Bodies[0].Contains("Budget &lt;Q3&gt;") && graph.Bodies[0].Contains("Please look<br>today") && graph.Bodies[0].Contains("https://make.powerautomate.com/environments/env-1/approvals/received") && graph.Bodies[0].Contains("\"contentType\":\"html\""),
-            "the message has the title (HTML-safe), the note and the link");
+        Check(FillT("Hi [First name] ([approver]), [Title] from [Sender]: [Link] [Unknown]", false) == "Hi Ben (Ben Smith), Budget <Q3> from Tony Dai: " + link + " [Unknown]",
+            "placeholders are filled in (any case); unknown ones are left alone: " + FillT("Hi [First name] ([approver]), [Title] from [Sender]: [Link] [Unknown]", false));
+        var html = FillT("Hi [First name] & co,\r\n[Title]\n[Link]", true);
+        Check(html == "Hi Ben &amp; co,<br>Budget &lt;Q3&gt;<br><a href=\"" + link + "\">" + link + "</a>", "as HTML the text and values are encoded, line breaks kept and the link clickable: " + html);
+        var defaultText = (string)remType.GetMethod("Fill").Invoke(null, new object[] { Const("DefaultMessage"), "Ben Smith", "Budget", "Tony Dai", link, false });
+        Check(defaultText.StartsWith("Hi Ben,") && defaultText.Contains("\"Budget\"") && defaultText.Contains(link) && defaultText.EndsWith("Tony Dai") && !defaultText.Contains("["), "the default message fills every placeholder: " + defaultText);
+        Check(((string[])remType.GetField("Placeholders").GetValue(null)).SequenceEqual(new[] { "[First name]", "[Approver]", "[Title]", "[Link]", "[Sender]" }), "the placeholders offered");
 
-        // The ID the other way round also works.
-        graph = Graph(h => h.ExistingChat = "19:" + hi + "_" + lo + "@unq.gbl.spaces");
-        Check(Remind() == null && graph.Log.Count == 2 && graph.Log[1].Contains("19:" + hi + "_" + lo), "tries the chat ID the other way round too: " + string.Join(" / ", graph.Log));
-
-        // No chat yet, Chat.Create allowed: creates it, then posts.
-        graph = Graph(h => { });
-        Check(Remind() == null, "a new chat is reported as sent");
-        Check(graph.Log.Skip(2).SequenceEqual(new[] { "POST /v1.0/chats", "POST /v1.0/chats/19:abc_def@unq.gbl.spaces/messages" }), "with no chat yet, opens one and posts in it: " + string.Join(" / ", graph.Log));
-        Check(graph.Bodies[2].Contains("\"chatType\":\"oneOnOne\"") && graph.Bodies[2].Contains("users('" + adminAad + "')") && graph.Bodies[2].Contains("users('" + benAad + "')"), "the new chat is between the admin and the approver");
-
-        // The sign-in in the field: no Chat.Create and no chat yet, but Mail.Send: emailed instead.
-        graph = Graph(h => h.Refuse.Add("/v1.0/chats"));
-        var emailed = (string)Remind();
-        Check(emailed != null && emailed.Contains("emailed to ben@contoso.test"), "when no chat is allowed, emails the approver and says so: " + emailed);
-        Check(graph.Log.Last() == "POST /v1.0/me/sendMail" && graph.Log.Contains("GET /v1.0/users/" + benAad), "looks up the approver's address, then sends from the admin's mailbox: " + string.Join(" / ", graph.Log));
+        var graph = Graph(h => h.Refuse.Add("/v1.0/chats"));
+        var sentTo = (string)remType.GetMethod("Send").Invoke(rem, new object[] { benAad, "Reminder: Budget <Q3>\r\nis waiting", "<p>Hi Ben</p>" });
+        Check(sentTo == "ben@contoso.test", "returns the address the reminder went to: " + sentTo);
+        Check(graph.Log.SequenceEqual(new[] { "GET /v1.0/users/" + benAad, "POST /v1.0/me/sendMail" }), "only looks up the address and sends the email, no Teams chats: " + string.Join(" / ", graph.Log));
         var mailBody = graph.Bodies.Last();
-        Check(mailBody.Contains("\"address\":\"ben@contoso.test\"") && mailBody.Contains("Reminder: Budget <Q3> is waiting on your response") && mailBody.Contains("Budget &lt;Q3&gt;"), "the email has the subject, the same message and the approver's address");
+        Check(mailBody.Contains("\"address\":\"ben@contoso.test\"") && mailBody.Contains("\"subject\":\"Reminder: Budget <Q3>  is waiting\"") && mailBody.Contains("<p>Hi Ben</p>") && mailBody.Contains("\"contentType\":\"HTML\""),
+            "the email has the subject (on one line), the HTML message and the approver's address: " + mailBody);
 
-        // Nothing allowed: one error listing each refusal, nothing sent.
-        graph = Graph(h => { h.Refuse.Add("/v1.0/chats"); h.Refuse.Add("/v1.0/me"); });
-        try { Remind(); Check(false, "refused everywhere is an error"); }
+        // Mail.Send refused: one error with the refusal, nothing sent.
+        graph = Graph(h => h.Refuse.Add("/v1.0/me"));
+        try { remType.GetMethod("Send").Invoke(rem, new object[] { benAad, "s", "b" }); Check(false, "a refused email is an error"); }
         catch (TargetInvocationException ex)
         {
             var m = ex.InnerException.Message;
-            Check(m.Contains("nothing was sent") && m.Contains("create chat: 403") && m.Contains("email: 403") && m.Contains("Missing scope"), "refused everywhere is one error listing each refusal: " + m.Replace("\n", " | "));
+            Check(m.Contains("nothing was sent") && m.Contains("email: 403") && m.Contains("Missing scope") && m.Contains("Mail.Send"), "a refused email is one error with the reason: " + m.Replace("\n", " | "));
         }
 
-        try { remType.GetMethod("Send").Invoke(rem, new object[] { adminAad, adminAad, "x", "", link }); Check(false, "reminding yourself is refused"); }
-        catch (TargetInvocationException ex) { Check(ex.InnerException.Message.Contains("there is no one to remind"), "reminding yourself is refused: " + ex.InnerException.Message); }
+        // The Remind window: starts on the template, previews it for the first approver ticked, inserts placeholders, resets.
+        var dlgType = T("Controls.ReminderDialog"); var remItemType = T("Controls.RespondDialog+Item");
+        var remItems = Array.CreateInstance(remItemType, 2);
+        remItems.SetValue(Activator.CreateInstance(remItemType, "Ben Smith", "Budget (Ben Smith)", true), 0);
+        remItems.SetValue(Activator.CreateInstance(remItemType, "Ann Lee", "Budget (Ann Lee)", true), 1);
+        Func<object, string, string> previewFill = (value, template) => (string)remType.GetMethod("Fill").Invoke(null, new object[] { template, value, "Budget", "Tony Dai", link, false });
+        using (var remDlg = (Form)Activator.CreateInstance(dlgType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new object[] { "Remind about \"Budget\"", "Saved [Title]", "Hi [First name]\nbye",
+            Const("DefaultSubject"), Const("DefaultMessage"), (IReadOnlyList<string>)remType.GetField("Placeholders").GetValue(null), remItems, new List<string>(), new List<string>(), previewFill }, null))
+        {
+            var handle = remDlg.Handle;
+            string P(string name) => (string)dlgType.GetProperty(name).GetValue(remDlg);
+            Check(P("Subject") == "Saved [Title]" && P("Message") == "Hi [First name]\nbye", "starts on the saved subject and message");
+            Check(P("Preview") == "Subject: Saved Budget\r\n\r\nHi Ben\r\nbye", "previews it for the first approver ticked: " + P("Preview"));
+            var box = (TextBox)remDlg.Controls.Find("messageBox", true)[0];
+            box.SelectionStart = box.TextLength;
+            typeof(Button).GetMethod("OnClick", F).Invoke(remDlg.Controls.Find("insertSender", true)[0], new object[] { EventArgs.Empty });
+            Check(P("Message") == "Hi [First name]\nbye[Sender]" && P("Preview").EndsWith("byeTony Dai"), "a placeholder button inserts at the cursor and the preview follows: " + P("Message"));
+            var remList = Walk(remDlg).OfType<CheckedListBox>().Single();
+            remList.SetItemChecked(0, false);
+            Check(P("Preview").Contains("Hi Ann"), "unticking the first approver previews the next one");
+            remList.SetItemChecked(1, false);
+            Check((string)dlgType.GetProperty("WhyNotReady").GetValue(remDlg) == "Tick at least one approver.", "nothing ticked: Send is off");
+            remList.SetItemChecked(1, true);
+            Check((string)dlgType.GetProperty("WhyNotReady").GetValue(remDlg) == null && ((List<string>)dlgType.GetMethod("Selected").MakeGenericMethod(typeof(string)).Invoke(remDlg, null)).SequenceEqual(new[] { "Ann Lee" }), "Selected is who is ticked");
+            var reset = (LinkLabel)remDlg.Controls.Find("resetLink", true)[0];
+            typeof(LinkLabel).GetMethod("OnLinkClicked", F).Invoke(reset, new object[] { new LinkLabelLinkClickedEventArgs(reset.Links[0]) });
+            Check(P("Subject") == Const("DefaultSubject") && P("Message") == Const("DefaultMessage"), "Reset puts back the tool's own wording");
+            ((TextBox)remDlg.Controls.Find("subjectBox", true)[0]).Text = " ";
+            Check((string)dlgType.GetProperty("WhyNotReady").GetValue(remDlg) == "Type a subject.", "an empty subject: Send is off");
+        }
+
+        // The saved default reminder survives the settings' XML round trip, line breaks included.
+        settingsType.GetProperty("ReminderSubject").SetValue(settings, "Nudge: [Title]");
+        settingsType.GetProperty("ReminderMessage").SetValue(settings, "Hi [First name]\n\nPlease respond.");
+        xml = new StringWriter(); new XmlSerializer(settingsType).Serialize(xml, settings);
+        back = new XmlSerializer(settingsType).Deserialize(new StringReader(xml.ToString()));
+        Check((string)settingsType.GetProperty("ReminderSubject").GetValue(back) == "Nudge: [Title]" && (string)settingsType.GetProperty("ReminderMessage").GetValue(back) == "Hi [First name]\n\nPlease respond.",
+            "the default reminder is saved with the settings and read back");
         var ids = (System.Collections.IDictionary)svcType.GetMethod("GetEntraObjectIds").Invoke(svc, new object[] { new[] { org.Admin, org.Ben } });
         Check(ids.Contains(org.Admin) && !ids.Contains(org.Ben), "Entra ID object IDs are looked up; someone without one is left out");
 

@@ -2,7 +2,7 @@
 
 An [XrmToolBox](https://www.xrmtoolbox.com/) tool for administering **Power Automate approvals** stored in Dataverse.
 It lets an administrator find approvals, see who an approval is with and where it is up to, **approve, reject,
-reassign or cancel** approvals on behalf of the people they were sent to, and **remind** approvers in Teams, one at a
+reassign or cancel** approvals on behalf of the people they were sent to, and **remind** approvers by email, one at a
 time or many at once.
 
 ![Tool icon](Media/Images/ThumbsUp.png)
@@ -65,9 +65,9 @@ same service Teams and Power Automate use, so flows carry on and every card stay
   per approval to pick the response, and its send button shows the response picked ("Send responses" if they differ).
 - **Reassign** to someone else in the environment.
 - **Cancel** an open approval, with the comment attached to it.
-- **Remind** the approver with a Teams chat message from you: the approval's title, your note and a link to their
-  approvals. If your sign-in may not send chats, it is emailed from your mailbox instead. Nothing in the approval
-  changes.
+- **Remind** the approver with an email from your mailbox. The subject and message are templates you can edit each
+  time, with placeholders such as [First name], [Title] and [Link] filled in for each approver, and a live preview.
+  If you change the wording, the tool asks whether to keep it as your default. Nothing in the approval changes.
 - Tick several approvals to act on all of them at once. If an approval waits on several people, you choose whose
   requests the action applies to.
 - Sequential (multi-step) approvals are understood: actions only touch the step the approval is on.
@@ -155,7 +155,7 @@ flowchart TB
 | `ApprovalSteps` | Nothing: the shared rule for which requests belong to the current step |
 | `TeamsApprovalsAuth` | Microsoft Entra ID, to sign in for the Teams Approvals API (and silently for Graph) |
 | `ProfilePhotos` | Microsoft Graph, for people's photos |
-| `ReminderService` | Microsoft Graph, to send the approver a Teams chat message (or an email) |
+| `ReminderService` | Microsoft Graph, to email the approver a reminder worded from the admin's template |
 
 ### Folders
 
@@ -236,13 +236,14 @@ answer their own approvals in Teams.
 Approve and Reject comments start filled in with the admin's name (from the Dataverse connection) and the tool's name,
 so anyone reading the approval later can see it was answered on the approver's behalf. The admin can change it.
 
-**Reminders are chats, not changes.**
-Remind sends a one-on-one Teams chat from the admin through Microsoft Graph. It changes nothing in the approval (no new
-deadline, no re-sent card), so it is safe to use often. It is a message from a person, not a bot, so it reads as a
-nudge from someone the approver knows. The Teams sign-in is often allowed to post in chats (ChatMessage.Send) but not
-to create them (Chat.Create). A one-on-one chat's ID is made from the two people's object IDs, so the tool posts in
-the chat they already share first. Only if there is none does it try to create one, and if that is refused it emails
-the approver from the admin's mailbox (Mail.Send), saying so when it finishes.
+**Reminders are emails, not changes.**
+Remind emails the approver from the admin's own mailbox through Microsoft Graph (Mail.Send). It changes nothing in the
+approval (no new deadline, no re-sent card), so it is safe to use often, and it reads as a nudge from someone the
+approver knows rather than from a bot. Teams chats were dropped: posting them through Graph needs ChatMessage.Send and
+Chat.Create with admin consent, which the Teams sign-in the tool uses does not have and few tenants would grant.
+The wording is a template with placeholders ([First name], [Approver], [Title], [Link], [Sender]), shown for editing
+every time with a preview. A changed wording can be kept as the default, saved in the tool's XrmToolBox settings file
+(Settings\ApprovalAdministrationTool.xml), so it is local to that XrmToolBox.
 
 **Simple choices for custom responses.**
 Custom responses can be long and there can be many, so each approval with custom responses gets one dropdown in the
@@ -311,9 +312,8 @@ Disabled buttons are flat grey with muted text, so it is obvious at a glance whe
   not, initials are shown.
 - **"Everyone must approve" approvals** keep answered requests active until the approval finishes, so Currently With
   shows N/A for them. The action windows list who has and has not responded.
-- **Reminders** go by Teams chat only if the admin and the approver already have a one-on-one chat, or your sign-in
-  may create chats (Chat.Create). Otherwise they are emailed. Where Graph refuses both, Remind lists each refusal and
-  nothing is sent.
+- **Reminders** are emails only. If Graph refuses to send one (no Mail.Send, or the approver has no email address),
+  Remind says why and nothing is sent to that approver.
 - **Shared sign-in library.** The tool ships its own copy of MSAL. XrmToolBox loads one copy per process, so if another
   tool loads a much older or newer version first, sign-in could fail. It works with the XrmToolBox versions tested.
 - **Reassigning to someone already in an approval's steps** is refused by Teams. The tool explains this rather than

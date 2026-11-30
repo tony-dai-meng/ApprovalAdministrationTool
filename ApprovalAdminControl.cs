@@ -14,8 +14,8 @@ using XrmToolBox.Extensibility;
 namespace ApprovalAdministrationTool
 {
     /// <summary>
-    /// The tool's main screen. It owns the connection and settings, runs Dataverse work through WorkAsync
-    /// (via <see cref="ApprovalService"/>) and hands the results to the child controls, which only display data.
+    /// The tool's main screen. It owns the connection and settings, runs Dataverse work through WorkAsync and hands the
+    /// results to the child controls, which only display data.
     /// </summary>
     public partial class ApprovalAdminControl : PluginControlBase
     {
@@ -26,46 +26,27 @@ namespace ApprovalAdministrationTool
         private string accessProblem;      // why the role check could not be done, if it failed
         private bool leftoversOffered;     // rows left with the admin are offered back once per connection
         private readonly object settingsLock = new object(); // settings are saved from worker threads too (borrowed rows)
+        private int flowVersion;           // which preview a flow chart being loaded belongs to
+        private ProfilePhotos profilePhotos = new ProfilePhotos(); // per connection
+        private Guid? tenantId;            // the connection's tenant, once looked up
 
         /// <summary>Shown under the action buttons when the connected user is not a System Administrator.</summary>
         internal const string NotAdministratorReason = "You must be a System Administrator for this environment to use these functions.";
-
-        private const string CommentToolName = "PA Approval Admin Tool";
 
         public ApprovalAdminControl()
         {
             InitializeComponent();
 
-            // Refresh shows the Windows refresh icon (tooltip "Refresh data"); it keeps its "Refresh" text if the icon font is missing.
-            var refreshIcon = SymbolIcons.Create(SymbolIcons.Refresh, 20, toolStripMenu.ForeColor);
-            if (refreshIcon != null)
-            {
-                tsbRefresh.Image = refreshIcon;
-                tsbRefresh.DisplayStyle = ToolStripItemDisplayStyle.Image;
-            }
-
-            // Search bar (second toolbar row): magnifying-glass icon, falling back to the text "Search:".
-            var searchIcon = SymbolIcons.Create(SymbolIcons.Search, 16, toolStripSearch.ForeColor);
-            if (searchIcon != null)
-            {
-                tslSearchIcon.Image = searchIcon;
-                tslSearchIcon.DisplayStyle = ToolStripItemDisplayStyle.Image;
-            }
-
+            // Toolbar icons from the Windows icon font; the buttons keep their text if it is missing.
+            if (SymbolIcons.Create(SymbolIcons.Refresh, 20, toolStripMenu.ForeColor) is var refresh && refresh != null) (tsbRefresh.Image, tsbRefresh.DisplayStyle) = (refresh, ToolStripItemDisplayStyle.Image);
+            if (SymbolIcons.Create(SymbolIcons.Search, 16, toolStripSearch.ForeColor) is var search && search != null) (tslSearchIcon.Image, tslSearchIcon.DisplayStyle) = (search, ToolStripItemDisplayStyle.Image);
             TextBoxCueBanner.Set(tstSearch.TextBox, "Search all columns");
 
-            // Query panel (hidden until "Modify query" is pressed). The fixed part is refreshed after each load with the
-            // columns that exist in the connected environment.
-            queryEditor.SetQueryParts(
-                ApprovalQuery.Prefix(ApprovalColumns.All.Where(column => !ApprovalColumns.Calculated.ContainsKey(column))),
-                ApprovalQuery.Suffix);
+            // Query panel (hidden until "Modify query"); its fixed part is refreshed after each load.
+            queryEditor.SetQueryParts(ApprovalQuery.Prefix(ApprovalColumns.All.Where(column => !ApprovalColumns.Calculated.ContainsKey(column))), ApprovalQuery.Suffix);
             queryEditor.FilterXml = activeFilterXml;
             queryEditor.RunRequested += QueryEditor_RunRequested;
-
-            // Keep the query's filter in step with the grid's column filters and search.
             dataGridControl1.FiltersChanged += (sender, e) => queryEditor.SetGridFilters(dataGridControl1.FetchXmlForGridFilters());
-
-            // The pane on the right shows the first ticked approval (or, with none ticked, the current row).
             dataGridControl1.PreviewApprovalChanged += (sender, e) =>
             {
                 ShowPreview();
@@ -75,28 +56,26 @@ namespace ApprovalAdministrationTool
             UpdateActionButtons();
         }
 
+        /// <summary>The ticked approvals, or the selected one if none are ticked and it is still open.</summary>
+        private List<Guid> ChosenApprovals()
+        {
+            var ids = dataGridControl1.CheckedApprovalIds.ToList();
+            if (ids.Count == 0 && dataGridControl1.PreviewApprovalId is Guid current && dataGridControl1.IsOpen(current)) ids.Add(current);
+            return ids;
+        }
+
         /// <summary>
-        /// The actions can be clicked when an approval that is still open is ticked or selected, and only by a System
-        /// Administrator of the environment (otherwise all are off, with the reason shown under them).
+        /// The actions can be clicked when an open approval is chosen, and only by a System Administrator (otherwise all
+        /// are off, with the reason under them). Custom responses get one Action button instead of Approve and Reject.
         /// </summary>
         private void UpdateActionButtons()
         {
             actionPanel1.DisabledReason = accessProblem != null ? "Could not check your security roles, so the actions are off: " + accessProblem
-                : adminAccess != null && !adminAccess.IsSystemAdministrator ? NotAdministratorReason
-                : null;
-            var chosen = dataGridControl1.CheckedApprovalIds.ToList();
-            if (chosen.Count == 0 && dataGridControl1.PreviewApprovalId is Guid current && dataGridControl1.IsOpen(current))
-            {
-                chosen.Add(current);
-            }
-
+                : adminAccess != null && !adminAccess.IsSystemAdministrator ? NotAdministratorReason : null;
+            var chosen = ChosenApprovals();
             actionPanel1.ActionsEnabled = chosen.Count > 0;
-
-            // Approve and Reject mean nothing for custom responses: one Action button instead.
-            actionPanel1.CustomResponses = chosen.Any(id => dataGridControl1.FindApproval(id) is System.Data.DataRow row
-                && row.Table.Columns.Contains(ApprovalColumns.ModelType)
-                && row[ApprovalColumns.ModelType] is string modelType
-                && ApprovalColumns.CustomResponseModelTypes.Contains(modelType));
+            actionPanel1.CustomResponses = chosen.Any(id => dataGridControl1.FindApproval(id) is System.Data.DataRow row && row.Table.Columns.Contains(ApprovalColumns.ModelType)
+                && row[ApprovalColumns.ModelType] is string modelType && ApprovalColumns.CustomResponseModelTypes.Contains(modelType));
         }
 
         /// <summary>Renders the approval to preview (its details Markdown as HTML) in the pane on the right.</summary>
@@ -110,194 +89,124 @@ namespace ApprovalAdministrationTool
                 return;
             }
 
-            string Text(string column) =>
-                row.Table.Columns.Contains(column + ApprovalColumnValues.FriendlySuffix) ? row[column + ApprovalColumnValues.FriendlySuffix] as string
-                : row.Table.Columns.Contains(column) ? row[column] as string
-                : null;
-
+            string Text(string column) => row.Table.Columns.Contains(column + ApprovalColumnValues.FriendlySuffix) ? row[column + ApprovalColumnValues.FriendlySuffix] as string
+                : row.Table.Columns.Contains(column) ? row[column] as string : null;
             var subtitle = string.Join("  ·  ", new[]
             {
                 Text("ownerid") is string owner && owner.Length > 0 ? "Requested by " + owner : null,
                 Text("statuscode"),
                 Text(ApprovalColumns.CurrentlyWith) is string with && with.Length > 0 ? "With " + with : null,
             }.Where(part => !string.IsNullOrEmpty(part)));
-
             webContentControl1.ShowApproval(Text("msdyn_flow_approval_title"), subtitle, Text(ApprovalColumns.Details));
             LoadFlowChart(id.Value);
         }
 
         // ---------------------------------------------------------------- flow chart
 
-        private int flowVersion;                              // which preview a chart being loaded belongs to
-        private ProfilePhotos profilePhotos = new ProfilePhotos(); // per connection
-        private Guid? tenantId;                               // the connection's tenant, once looked up
-
         /// <summary>
-        /// Draws the previewed approval's flow chart in the background: first with initials (or Dataverse user images),
-        /// then with Microsoft 365 profile photos if the saved Teams Approvals sign-in can read them (it never asks to
-        /// sign in for this). A chart for an approval no longer previewed is dropped.
+        /// Draws the previewed approval's flow chart in the background: first with initials (or Dataverse images), then with
+        /// Microsoft 365 photos if the saved sign-in can read them (never asks). A chart no longer previewed is dropped.
         /// </summary>
         private async void LoadFlowChart(Guid approvalId)
         {
             var version = ++flowVersion;
             var service = Service;
-            if (service == null)
-            {
-                return;
-            }
-
+            if (service == null) return;
             try
             {
                 var flow = await Task.Run(() => new ApprovalFlowService(service).Load(approvalId));
-                if (version != flowVersion)
-                {
-                    return;
-                }
-
                 var photos = profilePhotos;
-                webContentControl1.ShowFlow(ApprovalFlowHtml.Render(flow, person => photos.Find(person.EntraObjectId) ?? person.DataverseImage));
-
+                void Show() => webContentControl1.ShowFlow(ApprovalFlowHtml.Render(flow, person => photos.Find(person.EntraObjectId) ?? person.DataverseImage));
+                if (version != flowVersion) return;
+                Show();
                 var ids = flow.Everyone.Select(person => person.EntraObjectId).ToList();
-                if (photos.HasAll(ids))
-                {
-                    return;
-                }
-
-                var token = await GetGraphTokenSilentlyAsync(service);
-                if (token == null)
-                {
-                    return;
-                }
-
+                if (photos.HasAll(ids) || !(await GetGraphTokenSilentlyAsync(service) is string token)) return;
                 await photos.LoadAsync(ids, token);
-                if (version == flowVersion)
-                {
-                    webContentControl1.ShowFlow(ApprovalFlowHtml.Render(flow, person => photos.Find(person.EntraObjectId) ?? person.DataverseImage));
-                }
+                if (version == flowVersion) Show();
             }
             catch (Exception ex)
             {
-                if (version == flowVersion)
-                {
-                    webContentControl1.ShowFlow("<p class=\"empty\">Could not load who this approval went to: " + System.Net.WebUtility.HtmlEncode(ex.Message) + "</p>");
-                }
+                if (version == flowVersion) webContentControl1.ShowFlow("<p class=\"empty\">Could not load who this approval went to: " + System.Net.WebUtility.HtmlEncode(ex.Message) + "</p>");
             }
         }
+
+        private TeamsApprovalsAuth Auth(Guid tenant) =>
+            new TeamsApprovalsAuth(string.IsNullOrEmpty(settings.TeamsApprovalsClientId) ? TeamsApprovalsAuth.DefaultClientId : settings.TeamsApprovalsClientId, tenant, settings, SaveSettings);
 
         /// <summary>A Microsoft Graph token from the saved Teams Approvals sign-in, or null (never shows a sign-in window).</summary>
         private async Task<string> GetGraphTokenSilentlyAsync(IOrganizationService service)
         {
-            if (string.IsNullOrEmpty(settings?.TeamsApprovalsTokenCache))
-            {
-                return null;
-            }
-
-            if (tenantId == null)
-            {
-                tenantId = await Task.Run(() => new ApprovalActionService(service).GetEnvironment().TenantId);
-            }
-
-            var clientId = string.IsNullOrEmpty(settings.TeamsApprovalsClientId) ? TeamsApprovalsAuth.DefaultClientId : settings.TeamsApprovalsClientId;
-            var auth = new TeamsApprovalsAuth(clientId, tenantId.Value, settings, SaveSettings);
-            return await auth.GetTokenSilentlyAsync(ProfilePhotos.GraphResource, ConnectionDetail?.UserName);
+            if (string.IsNullOrEmpty(settings?.TeamsApprovalsTokenCache)) return null;
+            tenantId = tenantId ?? await Task.Run(() => new ApprovalActionService(service).GetEnvironment().TenantId);
+            return await Auth(tenantId.Value).GetTokenSilentlyAsync(ProfilePhotos.GraphResource, ConnectionDetail?.UserName);
         }
 
         private void SaveSettings()
         {
-            lock (settingsLock)
-            {
-                SettingsManager.Instance.Save(GetType(), settings);
-            }
+            lock (settingsLock) SettingsManager.Instance.Save(GetType(), settings);
         }
 
         /// <summary>
-        /// Writes each row the tool assigns to the admin into <see cref="Settings.BorrowedRows"/> (saved at once) and
-        /// removes it once it is back, so rows left behind by an action that never finished can be given back later.
+        /// Writes each row the tool assigns to the admin into <see cref="Settings.BorrowedRows"/> (saved at once) and removes
+        /// it once it is back, so rows left behind by an action that never finished can be given back later.
         /// </summary>
         private sealed class SettingsJournal : IBorrowJournal
         {
             private readonly ApprovalAdminControl control;
             private readonly string organizationUrl;
 
-            public SettingsJournal(ApprovalAdminControl control, string organizationUrl)
-            {
-                this.control = control;
-                this.organizationUrl = organizationUrl;
-            }
+            public SettingsJournal(ApprovalAdminControl control, string organizationUrl) => (this.control, this.organizationUrl) = (control, organizationUrl);
 
-            public void Borrowed(EntityReference row, EntityReference owner, UserOption borrower, string title)
+            public void Borrowed(EntityReference row, EntityReference owner, UserOption borrower, string title) => Change(rows =>
+            {
+                rows.RemoveAll(saved => saved.RowId == row.Id);
+                rows.Add(new BorrowedRow
+                {
+                    OrganizationUrl = organizationUrl,
+                    EntityName = row.LogicalName,
+                    RowId = row.Id,
+                    Title = title,
+                    OwnerEntityName = owner.LogicalName ?? "systemuser",
+                    OwnerId = owner.Id,
+                    OwnerName = owner.Name,
+                    BorrowerId = borrower.Id,
+                    BorrowedOn = DateTime.UtcNow,
+                });
+                return true;
+            });
+
+            public void Returned(EntityReference row) => Change(rows => rows.RemoveAll(saved => saved.RowId == row.Id) > 0);
+
+            /// <summary>Changes the saved rows and saves them if it says so.</summary>
+            private void Change(Func<List<BorrowedRow>, bool> change)
             {
                 lock (control.settingsLock)
                 {
-                    control.settings.BorrowedRows.RemoveAll(saved => saved.RowId == row.Id);
-                    control.settings.BorrowedRows.Add(new BorrowedRow
-                    {
-                        OrganizationUrl = organizationUrl,
-                        EntityName = row.LogicalName,
-                        RowId = row.Id,
-                        Title = title,
-                        OwnerEntityName = owner.LogicalName ?? "systemuser",
-                        OwnerId = owner.Id,
-                        OwnerName = owner.Name,
-                        BorrowerId = borrower.Id,
-                        BorrowedOn = DateTime.UtcNow,
-                    });
-                    SettingsManager.Instance.Save(control.GetType(), control.settings);
-                }
-            }
-
-            public void Returned(EntityReference row)
-            {
-                lock (control.settingsLock)
-                {
-                    if (control.settings.BorrowedRows.RemoveAll(saved => saved.RowId == row.Id) > 0)
-                    {
-                        SettingsManager.Instance.Save(control.GetType(), control.settings);
-                    }
+                    if (change(control.settings.BorrowedRows)) SettingsManager.Instance.Save(control.GetType(), control.settings);
                 }
             }
         }
 
         /// <summary>
-        /// Rows an earlier action assigned to the admin in this environment and never gave back (XrmToolBox closed or
-        /// crashed mid-action): offered back once per connection, after the approvals load.
+        /// Rows an earlier action assigned to the admin in this environment and never gave back (XrmToolBox closed
+        /// mid-action): offered back once per connection, after the approvals load.
         /// </summary>
         private void OfferLeftovers()
         {
-            if (leftoversOffered || settings?.BorrowedRows == null || Service == null)
-            {
-                return;
-            }
-
-            var url = ConnectionDetail?.WebApplicationUrl;
+            if (leftoversOffered || settings?.BorrowedRows == null || Service == null) return;
             List<BorrowedRow> leftovers;
-            lock (settingsLock)
-            {
-                leftovers = settings.BorrowedRows.Where(row => string.Equals(row.OrganizationUrl, url, StringComparison.OrdinalIgnoreCase)).ToList();
-            }
-
+            lock (settingsLock) leftovers = settings.BorrowedRows.Where(row => string.Equals(row.OrganizationUrl, ConnectionDetail?.WebApplicationUrl, StringComparison.OrdinalIgnoreCase)).ToList();
             leftoversOffered = true;
-            if (leftovers.Count == 0)
-            {
-                return;
-            }
+            if (leftovers.Count == 0) return;
 
-            var list = string.Join("\n", leftovers.Take(10).Select(row => "\u2022 " + (row.Title ?? row.RowId.ToString())
+            const string caption = "Give back borrowed rows";
+            var list = string.Join("\n", leftovers.Take(10).Select(row => "• " + (row.Title ?? row.RowId.ToString())
                 + (row.EntityName == ApprovalColumns.EntityName ? " (the approval)" : " (an approval request)")
-                + ", from " + (row.OwnerName ?? "its owner") + ", " + row.BorrowedOn.ToLocalTime().ToString("g")));
-            if (leftovers.Count > 10)
-            {
-                list += "\n\u2022 and " + (leftovers.Count - 10) + " more";
-            }
-
-            var answer = MessageBox.Show(
-                "An earlier action did not finish (XrmToolBox may have closed in the middle), so " + (leftovers.Count == 1 ? "this row was" : "these rows were")
+                + ", from " + (row.OwnerName ?? "its owner") + ", " + row.BorrowedOn.ToLocalTime().ToString("g")))
+                + (leftovers.Count > 10 ? "\n• and " + (leftovers.Count - 10) + " more" : string.Empty);
+            if (MessageBox.Show("An earlier action did not finish (XrmToolBox may have closed in the middle), so " + (leftovers.Count == 1 ? "this row was" : "these rows were")
                 + " left assigned to you:\n\n" + list + "\n\nGive them back to their owners now? Rows someone else has taken since are left as they are.",
-                "Give back borrowed rows", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-            if (answer != DialogResult.Yes)
-            {
-                return;
-            }
+                caption, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
             WorkAsync(new WorkAsyncInfo
             {
@@ -305,37 +214,31 @@ namespace ApprovalAdministrationTool
                 Work = (worker, args) =>
                 {
                     var actions = new ApprovalActionService(Service);
-                    var lines = new List<string>();
-                    foreach (var row in leftovers)
+                    args.Result = leftovers.Select(row =>
                     {
                         var what = row.Title ?? row.RowId.ToString();
                         try
                         {
-                            lines.Add(what + ": " + actions.GiveBackLeftover(new EntityReference(row.EntityName, row.RowId),
-                                new EntityReference(row.OwnerEntityName ?? "systemuser", row.OwnerId) { Name = row.OwnerName }, row.BorrowerId));
-                            lock (settingsLock)
-                            {
-                                settings.BorrowedRows.RemoveAll(saved => saved.RowId == row.RowId);
-                            }
+                            var result = actions.GiveBackLeftover(new EntityReference(row.EntityName, row.RowId), new EntityReference(row.OwnerEntityName ?? "systemuser", row.OwnerId) { Name = row.OwnerName }, row.BorrowerId);
+                            lock (settingsLock) settings.BorrowedRows.RemoveAll(saved => saved.RowId == row.RowId);
+                            return what + ": " + result;
                         }
                         catch (Exception ex)
                         {
-                            lines.Add(what + ": not given back (" + ex.Message + ")");
+                            return what + ": not given back (" + ex.Message + ")";
                         }
-                    }
-
+                    }).ToList();
                     SaveSettings();
-                    args.Result = lines;
                 },
                 PostWorkCallBack = args =>
                 {
                     if (args.Error != null)
                     {
-                        ShowErrorDialog(args.Error, "Give back borrowed rows");
+                        ShowErrorDialog(args.Error, caption);
                         return;
                     }
 
-                    MessageBox.Show(string.Join("\n", (List<string>)args.Result), "Give back borrowed rows", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show(string.Join("\n", (List<string>)args.Result), caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
                     ExecuteMethod(LoadApprovals);
                 },
             });
@@ -344,32 +247,17 @@ namespace ApprovalAdministrationTool
         // ---------------------------------------------------------------- actions
 
         /// <summary>
-        /// Approve, Reject, Reassign or Cancel (action panel): acts on the ticked approvals, or the current row's if none
-        /// are ticked. Looks up what can be acted on, asks for the comment (and the new approver when reassigning), gets a
-        /// Teams Approvals token as the person using the tool (saved sign-in first), does it and reloads.
+        /// An action panel button: acts on the chosen approvals. Looks up what can be acted on, asks for the comment (and
+        /// more), gets a Teams Approvals token as the person using the tool, does it and reloads.
         /// </summary>
         private void actionPanel1_ActionRequested(object sender, ApprovalAction action)
         {
-            var ids = dataGridControl1.CheckedApprovalIds.ToList();
-            if (ids.Count == 0 && dataGridControl1.PreviewApprovalId is Guid current && dataGridControl1.IsOpen(current))
-            {
-                ids.Add(current);
-            }
-
-            if (ids.Count == 0)
-            {
-                MessageBox.Show("Tick the approvals (or select one) first.", action.ToString(), MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-
-            if (actionPanel1.DisabledReason != null)
-            {
-                MessageBox.Show(actionPanel1.DisabledReason, action.ToString(), MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
+            var ids = ChosenApprovals();
+            var problem = ids.Count == 0 ? "Tick the approvals (or select one) first." : actionPanel1.DisabledReason;
+            if (problem != null) MessageBox.Show(problem, action.ToString(), MessageBoxButtons.OK, ids.Count == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
 
             // XrmToolBox needs a named method (not a lambda) here, so it can run it again after asking for a connection.
-            ExecuteMethod(FindTargets, Tuple.Create(action, ids));
+            else ExecuteMethod(FindTargets, Tuple.Create(action, ids));
         }
 
         /// <summary>What an action can apply to, looked up in Dataverse.</summary>
@@ -407,243 +295,151 @@ namespace ApprovalAdministrationTool
                     }
 
                     var targets = (ActionTargets)args.Result;
-                    foreach (var request in targets.Requests ?? new List<PendingRequest>())
-                    {
-                        // The approval request's lookup to its approval carries no name, so use the titles shown in the grid.
-                        request.ApprovalTitle = GridTitle(request.ApprovalId);
-                    }
 
-                    switch (action)
-                    {
-                        case ApprovalAction.Reassign: ChooseAndReassign(ids, targets); break;
-                        case ApprovalAction.Cancel: ChooseAndCancel(ids, targets); break;
-                        case ApprovalAction.Remind: ChooseAndRemind(ids, targets); break;
-                        default: ChooseAndRespond(action, ids, targets); break;
-                    }
+                    // The request's lookup to its approval carries no name, so use the titles shown in the grid.
+                    targets.Requests?.ForEach(request => request.ApprovalTitle = GridTitle(request.ApprovalId));
+                    if (action == ApprovalAction.Reassign) ChooseAndReassign(ids, targets);
+                    else if (action == ApprovalAction.Cancel) ChooseAndCancel(ids, targets);
+                    else ChooseAndRespond(action, ids, targets);
                 },
             });
         }
 
-        private string GridTitle(Guid approvalId)
-        {
-            return dataGridControl1.FindApproval(approvalId)?["msdyn_flow_approval_title"] is string title && title.Length > 0 ? title : approvalId.ToString();
-        }
+        private string GridTitle(Guid approvalId) => dataGridControl1.FindApproval(approvalId)?["msdyn_flow_approval_title"] is string title && title.Length > 0 ? title : approvalId.ToString();
 
-        private static string Quantity(IReadOnlyCollection<string> titles)
-        {
-            return titles.Count == 1 ? "\"" + titles.First() + "\"" : titles.Count + " approvals";
-        }
+        private static string Quantity(IReadOnlyCollection<string> titles) => titles.Count == 1 ? "\"" + titles.First() + "\"" : titles.Count + " approvals";
+
+        private static string Quantity(List<PendingRequest> requests) => Quantity(requests.GroupBy(request => request.ApprovalId).Select(group => group.First().ApprovalTitle).ToList());
+
+        /// <summary>The chosen approvals none of <paramref name="found"/> belong to, with the reason.</summary>
+        private List<string> Skipped(List<Guid> ids, IEnumerable<Guid> found, string reason) => ids.Except(found).Select(id => GridTitle(id) + reason).ToList();
+
+        private static string Describe(PendingRequest request) => request.ApprovalTitle + "  —  " + (request.Approver.Name ?? request.Approver.Id.ToString());
+
+        private static void Tell(string text, string caption) => MessageBox.Show(text, caption, MessageBoxButtons.OK, MessageBoxIcon.Information);
 
         private void ChooseAndReassign(List<Guid> ids, ActionTargets targets)
         {
             var requests = targets.Requests;
-            var skipped = ids.Where(id => requests.All(request => request.ApprovalId != id)).Select(GridTitle).ToList();
             if (requests.Count == 0)
             {
-                MessageBox.Show("None of the chosen approvals is waiting on anyone, so there is nothing to reassign.",
-                    "Reassign", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Tell("None of the chosen approvals is waiting on anyone, so there is nothing to reassign.", "Reassign");
                 return;
             }
 
-            using (var dialog = new ReassignDialog(requests, skipped, targets.People))
+            using (var dialog = new ReassignDialog(requests, Skipped(ids, requests.Select(r => r.ApprovalId), string.Empty), targets.People))
             {
-                if (dialog.ShowDialog(this) != DialogResult.OK)
-                {
-                    return;
-                }
-
-                var newApprover = dialog.NewApprover;
-                var comments = dialog.Comments;
-                var chosen = dialog.SelectedRequests.Where(request => request.Approver.Id != newApprover.Id).ToList(); // those already in the steps are refused with the reason
-                Run("Reassign", "Reassigning", "reassigned to " + newApprover.Name, targets.Environment, chosen,
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                var (newApprover, comments) = (dialog.NewApprover, dialog.Comments);
+                Run("Reassign", "Reassigning", "reassigned to " + newApprover.Name, targets.Environment,
+                    dialog.SelectedRequests.Where(request => request.Approver.Id != newApprover.Id).ToList(), // those already in the steps are refused with the reason
                     request => request.ApprovalTitle + " (" + request.Approver.Name + ")",
                     (actions, request, signedInUser, token) => actions.Reassign(request, newApprover, signedInUser, comments, targets.Environment, token));
             }
         }
 
         /// <summary>
-        /// Approve or Reject: answers the chosen approvers' requests. Approvals with custom responses are included too,
-        /// with a dropdown each to pick the response (starting on the one named like the button, if there is one).
-        /// Action (<see cref="ApprovalAction.Respond"/>, shown instead of Approve and Reject for custom responses): every
-        /// approval gets a dropdown, nothing is picked to start with, and the window's button names the response picked.
+        /// Approve or Reject answer the chosen requests; custom-response approvals among them get a dropdown (starting on the
+        /// response named like the button, if any). Action (Respond) gives every approval a dropdown with nothing picked,
+        /// and the window's button names the response picked. Remind opens its own window (see <see cref="Remind"/>).
         /// </summary>
         private void ChooseAndRespond(ApprovalAction action, List<Guid> ids, ActionTargets targets)
         {
-            if (action == ApprovalAction.Respond)
-            {
-                ChooseAndAct(ids, targets);
-                return;
-            }
-
-            var name = action.ToString(); // also the answer Teams expects
             var requests = targets.Requests;
-            var skipped = ids.Where(id => requests.All(request => request.ApprovalId != id)).Select(id => GridTitle(id) + " (not waiting on anyone)").ToList();
+            var (remind, act) = (action == ApprovalAction.Remind, action == ApprovalAction.Respond);
+            var name = action.ToString(); // also the answer Teams expects for Approve and Reject
+            var skipped = Skipped(ids, requests.Select(r => r.ApprovalId), " (not waiting on anyone)");
             if (requests.Count == 0)
             {
-                MessageBox.Show("None of the chosen approvals is waiting on anyone, so there is nothing to " + name.ToLowerInvariant() + ":\n" + string.Join("\n", skipped),
-                    name, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Tell(remind ? "None of the chosen approvals is waiting on anyone, so there is no one to remind."
+                    : "None of the chosen approvals is waiting on anyone, so there is nothing to " + (act ? "respond to" : name.ToLowerInvariant()) + ":\n" + string.Join("\n", skipped),
+                    act ? "Action" : name);
                 return;
             }
 
             // An approval waiting on several people: choose whose request to answer.
-            var items = requests.Select(request => new RespondDialog.Item(request,
-                request.ApprovalTitle + "  \u2014  " + (request.Approver.Name ?? request.Approver.Id.ToString()),
-                requests.Count(other => other.ApprovalId == request.ApprovalId) == 1,
-                request.IsCustom ? request.Choices : null,
-                name));
-            var titles = requests.GroupBy(request => request.ApprovalId).Select(group => group.First().ApprovalTitle).ToList();
-            var anyCustom = requests.Any(request => request.IsCustom);
-            using (var dialog = new RespondDialog(name + " " + Quantity(titles), name,
-                "The response is sent from your own sign-in, in place of the approver's. It cannot be undone."
-                + (anyCustom ? " Approvals with custom responses get the response picked for them." : string.Empty),
-                name + " for", items, skipped, WaitForAllNotes(requests)))
+            var items = requests.Select(request => new RespondDialog.Item(request, Describe(request), remind || requests.Count(other => other.ApprovalId == request.ApprovalId) == 1,
+                act ? request.Choices : !remind && request.IsCustom ? request.Choices : null, act ? null : name));
+            var notes = requests.Where(request => request.WaitsForAll && request.ResponseSummary != null).GroupBy(request => request.ApprovalId)
+                .Select(group => "Everyone must respond to \"" + group.First().ApprovalTitle + "\": " + group.First().ResponseSummary + ".").ToList();
+            if (remind)
             {
-                dialog.Comments = DefaultComment(action == ApprovalAction.Approve ? "Approved" : "Rejected");
-                if (dialog.ShowDialog(this) != DialogResult.OK)
-                {
-                    return;
-                }
+                Remind(items, skipped, notes, targets);
+                return;
+            }
 
+            var dialog = act
+                ? new RespondDialog("Respond to " + Quantity(requests), "Respond", "The response picked is sent from your own sign-in, in place of the approver's. It cannot be undone.", "Respond for", items, skipped, notes)
+                : new RespondDialog(name + " " + Quantity(requests), name, "The response is sent from your own sign-in, in place of the approver's. It cannot be undone."
+                    + (requests.Any(request => request.IsCustom) ? " Approvals with custom responses get the response picked for them." : string.Empty), name + " for", items, skipped, notes);
+            using (dialog)
+            {
+                if (act) (dialog.ResponseHeading, dialog.ButtonNamesResponse) = ("Response", true);
+                dialog.Comments = (act ? "Answered" : action == ApprovalAction.Approve ? "Approved" : "Rejected") + " by " + AdminName + " (administrator) on the approver's behalf, using PA Approval Admin Tool.";
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 var comments = dialog.Comments;
                 var chosen = dialog.Selected<PendingRequest>();
-                var answers = chosen.ToDictionary(request => request, request => request.IsCustom ? dialog.Response(request) : name);
-                var custom = chosen.Any(request => request.IsCustom);
-                Run(name,
-                    custom ? "Responding" : action == ApprovalAction.Approve ? "Approving" : "Rejecting",
-                    custom ? "answered" : action == ApprovalAction.Approve ? "approved" : "rejected",
-                    targets.Environment, chosen,
-                    request => request.ApprovalTitle + " (" + request.Approver.Name + (request.IsCustom ? ": " + answers[request] : string.Empty) + ")",
+                var answers = chosen.ToDictionary(request => request, request => act || request.IsCustom ? dialog.Response(request) : name);
+                var custom = act || chosen.Any(request => request.IsCustom);
+                Run(act ? "Action" : name, custom ? "Responding" : action == ApprovalAction.Approve ? "Approving" : "Rejecting",
+                    custom ? "answered" : action == ApprovalAction.Approve ? "approved" : "rejected", targets.Environment, chosen,
+                    request => request.ApprovalTitle + " (" + request.Approver.Name + (act || request.IsCustom ? ": " + answers[request] : string.Empty) + ")",
                     (actions, request, signedInUser, token) => actions.Respond(request, answers[request], signedInUser, comments, targets.Environment, token));
             }
         }
 
-        /// <summary>The Action window: a response picked per approval, sent as it is.</summary>
-        private void ChooseAndAct(List<Guid> ids, ActionTargets targets)
-        {
-            var requests = targets.Requests;
-            var skipped = ids.Where(id => requests.All(request => request.ApprovalId != id)).Select(id => GridTitle(id) + " (not waiting on anyone)").ToList();
-            if (requests.Count == 0)
-            {
-                MessageBox.Show("None of the chosen approvals is waiting on anyone, so there is nothing to respond to:\n" + string.Join("\n", skipped),
-                    "Action", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-
-            var items = requests.Select(request => new RespondDialog.Item(request,
-                request.ApprovalTitle + "  \u2014  " + (request.Approver.Name ?? request.Approver.Id.ToString()),
-                requests.Count(other => other.ApprovalId == request.ApprovalId) == 1,
-                request.Choices,
-                null));
-            var titles = requests.GroupBy(request => request.ApprovalId).Select(group => group.First().ApprovalTitle).ToList();
-            using (var dialog = new RespondDialog("Respond to " + Quantity(titles), "Respond",
-                "The response picked is sent from your own sign-in, in place of the approver's. It cannot be undone.",
-                "Respond for", items, skipped, WaitForAllNotes(requests)))
-            {
-                dialog.ResponseHeading = "Response";
-                dialog.ButtonNamesResponse = true;
-                dialog.Comments = DefaultComment("Answered");
-                if (dialog.ShowDialog(this) != DialogResult.OK)
-                {
-                    return;
-                }
-
-                var comments = dialog.Comments;
-                var chosen = dialog.Selected<PendingRequest>();
-                var answers = chosen.ToDictionary(request => request, request => dialog.Response(request));
-                Run("Action", "Responding", "answered", targets.Environment, chosen,
-                    request => request.ApprovalTitle + " (" + request.Approver.Name + ": " + answers[request] + ")",
-                    (actions, request, signedInUser, token) => actions.Respond(request, answers[request], signedInUser, comments, targets.Environment, token));
-            }
-        }
+        private string AdminName => adminAccess?.FullName ?? ConnectionDetail?.UserName ?? "an administrator";
 
         /// <summary>
-        /// For approvals that wait for everyone (Currently With shows N/A), who has responded and who has not, one line
-        /// per approval, so it is clear whose request is still open.
+        /// Emails each chosen approver a reminder from the admin's mailbox. The window starts on the saved default subject and
+        /// message (templates with placeholders); if they are changed, asks whether to keep the new wording as the default,
+        /// saved in the tool's XrmToolBox settings.
         /// </summary>
-        private static List<string> WaitForAllNotes(IEnumerable<PendingRequest> requests)
+        private void Remind(IEnumerable<RespondDialog.Item> items, IReadOnlyList<string> skipped, IReadOnlyList<string> notes, ActionTargets targets)
         {
-            return requests.Where(request => request.WaitsForAll && request.ResponseSummary != null)
-                .GroupBy(request => request.ApprovalId)
-                .Select(group => "Everyone must respond to \"" + group.First().ApprovalTitle + "\": " + group.First().ResponseSummary + ".")
-                .ToList();
-        }
-
-        /// <summary>The comment the window starts with, naming the admin, so the approval history shows who did it.</summary>
-        private string DefaultComment(string verb)
-        {
-            var who = adminAccess?.FullName ?? ConnectionDetail?.UserName ?? "an administrator";
-            return verb + " by " + who + " (administrator) on the approver's behalf, using " + CommentToolName + ".";
-        }
-
-        /// <summary>
-        /// Remind: sends each chosen approver a Teams chat message from the admin (through Microsoft Graph) with the
-        /// approval's title, a note and a link to their approvals. Nothing in the approval changes.
-        /// </summary>
-        private void ChooseAndRemind(List<Guid> ids, ActionTargets targets)
-        {
-            var requests = targets.Requests;
-            var skipped = ids.Where(id => requests.All(request => request.ApprovalId != id)).Select(id => GridTitle(id) + " (not waiting on anyone)").ToList();
-            if (requests.Count == 0)
+            var link = ReminderService.ReceivedApprovalsLink(targets.Environment.EnvironmentId);
+            var sender = AdminName;
+            var (savedSubject, savedMessage) = (settings.ReminderSubject ?? ReminderService.DefaultSubject, (settings.ReminderMessage ?? ReminderService.DefaultMessage).Replace("\r\n", "\n"));
+            string Fill(PendingRequest request, string template, bool html) => ReminderService.Fill(template, request.Approver.Name, request.ApprovalTitle, sender, link, html);
+            var list = items.ToList();
+            using (var dialog = new ReminderDialog("Remind about " + Quantity(list.Select(item => ((PendingRequest)item.Value).ApprovalTitle).Distinct().ToList()), savedSubject, savedMessage,
+                ReminderService.DefaultSubject, ReminderService.DefaultMessage, ReminderService.Placeholders, list, skipped, notes, (value, template) => Fill((PendingRequest)value, template, false)))
             {
-                MessageBox.Show("None of the chosen approvals is waiting on anyone, so there is no one to remind.", "Remind", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-
-            var items = requests.Select(request => new RespondDialog.Item(request,
-                request.ApprovalTitle + "  \u2014  " + (request.Approver.Name ?? request.Approver.Id.ToString()), true));
-            var titles = requests.GroupBy(request => request.ApprovalId).Select(group => group.First().ApprovalTitle).ToList();
-            using (var dialog = new RespondDialog("Remind about " + Quantity(titles), "Send reminder",
-                "Each approver gets a Teams chat message from you (or an email, if Teams chats are not allowed) with the approval's title, this note and a link to their approvals. Nothing in the approval changes.",
-                "Remind", items, skipped, WaitForAllNotes(requests)))
-            {
-                dialog.Comments = "Hi, a quick reminder that this approval is waiting on your response. Thank you!";
-                if (dialog.ShowDialog(this) != DialogResult.OK)
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                var (subject, message) = (dialog.Subject.Trim(), dialog.Message.Trim());
+                if ((subject != savedSubject.Trim() || message != savedMessage.Trim()) && MessageBox.Show(this, "You changed the reminder's wording. Make it your default for future reminders?",
+                    "Remind", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                 {
-                    return;
+                    settings.ReminderSubject = subject == ReminderService.DefaultSubject ? null : subject;
+                    settings.ReminderMessage = message == ReminderService.DefaultMessage ? null : message;
+                    SaveSettings();
                 }
 
-                var note = dialog.Comments;
-                var link = ReminderService.ReceivedApprovalsLink(targets.Environment.EnvironmentId);
-                Run("Remind", "Reminding", "reminded", targets.Environment, dialog.Selected<PendingRequest>(),
-                    request => request.ApprovalTitle + " (" + request.Approver.Name + ")",
-                    (actions, request, signedInUser, token) =>
-                    {
-                        var objectIds = actions.GetEntraObjectIds(new[] { signedInUser.Id, request.Approver.Id });
-                        if (!objectIds.TryGetValue(request.Approver.Id, out var approver))
-                        {
-                            throw new InvalidOperationException((request.Approver.Name ?? "The approver") + " has no Microsoft Entra ID account, so cannot get a Teams chat.");
-                        }
-
-                        if (!objectIds.TryGetValue(signedInUser.Id, out var admin))
-                        {
-                            throw new InvalidOperationException("Your user has no Microsoft Entra ID account in this environment.");
-                        }
-
-                        return new ReminderService(token).Send(admin, approver, request.ApprovalTitle, note, link);
-                    },
-                    ReminderService.GraphResource);
+                Run("Remind", "Reminding", "reminded", targets.Environment, dialog.Selected<PendingRequest>(), request => request.ApprovalTitle + " (" + request.Approver.Name + ")", (actions, request, signedInUser, token) =>
+                {
+                    if (request.Approver.Id == signedInUser.Id) throw new InvalidOperationException("That approver is you, so there is no one to remind.");
+                    if (!actions.GetEntraObjectIds(new[] { request.Approver.Id }).TryGetValue(request.Approver.Id, out var approver))
+                        throw new InvalidOperationException((request.Approver.Name ?? "The approver") + " has no Microsoft Entra ID account, so cannot be emailed.");
+                    new ReminderService(token).Send(approver, Fill(request, subject, false), Fill(request, message, true));
+                    return null;
+                }, ReminderService.GraphResource);
             }
         }
 
         private void ChooseAndCancel(List<Guid> ids, ActionTargets targets)
         {
             var approvals = targets.Approvals;
-            var skipped = ids.Where(id => approvals.All(approval => approval.ApprovalId != id)).Select(id => GridTitle(id) + " (already finished)").ToList();
             if (approvals.Count == 0)
             {
-                MessageBox.Show("None of the chosen approvals is still open, so there is nothing to cancel.", "Cancel approval", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Tell("None of the chosen approvals is still open, so there is nothing to cancel.", "Cancel approval");
                 return;
             }
 
             using (var dialog = new RespondDialog("Cancel " + Quantity(approvals.Select(approval => approval.Title).ToList()), "Cancel approval",
                 "Cancels for every approver and cannot be undone. Your comment is attached to the approval as admin_comment.txt.",
-                "Approvals to cancel", approvals.Select(approval => new RespondDialog.Item(approval, approval.Title, true)), skipped))
+                "Approvals to cancel", approvals.Select(approval => new RespondDialog.Item(approval, approval.Title, true)), Skipped(ids, approvals.Select(a => a.ApprovalId), " (already finished)")))
             {
-                if (dialog.ShowDialog(this) != DialogResult.OK)
-                {
-                    return;
-                }
-
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 var comments = dialog.Comments;
                 Run("Cancel approval", "Cancelling", "cancelled", targets.Environment, dialog.Selected<OpenApproval>(), approval => approval.Title,
                     (actions, approval, signedInUser, token) => actions.Cancel(approval, signedInUser, comments, targets.Environment, token));
@@ -651,14 +447,12 @@ namespace ApprovalAdministrationTool
         }
 
         /// <summary>
-        /// A delegated token for the Teams Approvals API (https://approvals.teams.microsoft.com) in the environment's tenant,
-        /// as the person using the tool: the saved sign-in if it still works, otherwise the Microsoft sign-in window with
-        /// their XrmToolBox connection's account pre-filled. Signs in as Microsoft's Teams client unless an app
-        /// registration's client ID is saved; one is asked for (with Entra's error) only if Entra refuses the client.
-        /// Null if cancelled or if Entra refuses for another reason (shown to the user).
+        /// A delegated token for the Teams Approvals API (or <paramref name="resource"/>, e.g. Microsoft Graph) in the tenant,
+        /// as the person using the tool: the saved sign-in if it still works, otherwise the sign-in window. Signs in as
+        /// Microsoft's Teams client unless a client ID is saved; one is asked for (with Entra's error) only if Entra refuses
+        /// the client. Null if cancelled or refused for another reason (shown to the user).
         /// </summary>
-        /// <param name="resource">Another resource to get the token for (Microsoft Graph, to send reminders), or null.</param>
-        private async Task<AuthenticationResult> GetTeamsApprovalsTokenAsync(Guid tenantId, string caption, string resource = null)
+        private async Task<AuthenticationResult> GetTeamsApprovalsTokenAsync(Guid tenant, string caption, string resource = null)
         {
             string error = null;
             while (true)
@@ -667,16 +461,8 @@ namespace ApprovalAdministrationTool
                 {
                     using (var dialog = new ClientIdDialog(settings.TeamsApprovalsClientId, error))
                     {
-                        if (dialog.ShowDialog(this) != DialogResult.OK)
-                        {
-                            return null;
-                        }
-
-                        if (dialog.ClientId != settings.TeamsApprovalsClientId)
-                        {
-                            settings.TeamsApprovalsTokenCache = null; // a sign-in for another app registration is no use
-                        }
-
+                        if (dialog.ShowDialog(this) != DialogResult.OK) return null;
+                        if (dialog.ClientId != settings.TeamsApprovalsClientId) settings.TeamsApprovalsTokenCache = null; // a sign-in for another app registration is no use
                         settings.TeamsApprovalsClientId = dialog.ClientId;
                         SaveSettings();
                     }
@@ -684,9 +470,7 @@ namespace ApprovalAdministrationTool
 
                 try
                 {
-                    var clientId = string.IsNullOrEmpty(settings.TeamsApprovalsClientId) ? TeamsApprovalsAuth.DefaultClientId : settings.TeamsApprovalsClientId;
-                    var auth = new TeamsApprovalsAuth(clientId, tenantId, settings, SaveSettings);
-                    return await auth.GetTokenAsync(ConnectionDetail?.UserName, ParentForm?.Handle ?? Handle, resource);
+                    return await Auth(tenant).GetTokenAsync(ConnectionDetail?.UserName, ParentForm?.Handle ?? Handle, resource);
                 }
                 catch (MsalClientException ex) when (ex.ErrorCode == MsalError.AuthenticationCanceledError)
                 {
@@ -694,89 +478,57 @@ namespace ApprovalAdministrationTool
                 }
                 catch (MsalServiceException ex) when (IsAppRegistrationError(ex))
                 {
-                    error = (string.IsNullOrEmpty(settings.TeamsApprovalsClientId)
-                        ? "Entra ID would not let Microsoft's Teams sign-in get this token, so this needs your own app registration:\n"
-                        : "Entra ID rejected the app registration:\n") + FirstLine(ex.Message);
+                    error = (string.IsNullOrEmpty(settings.TeamsApprovalsClientId) ? "Entra ID would not let Microsoft's Teams sign-in get this token, so this needs your own app registration:\n"
+                        : "Entra ID rejected the app registration:\n") + ex.Message.Split('\r', '\n')[0];
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show(
-                        "Entra ID would not give you a token for " + (resource ?? "the Teams Approvals API (" + TeamsApprovalsAuth.ApiBaseUrl + ")") + ":\n\n" + ex.Message +
+                    MessageBox.Show("Entra ID would not give you a token for " + (resource ?? "the Teams Approvals API (" + TeamsApprovalsAuth.ApiBaseUrl + ")") + ":\n\n" + ex.Message +
                         "\n\nThe app registration needs a delegated permission on the Approvals API (with admin consent if required). " +
-                        "If the Approvals API offers none in your tenant, only Microsoft's own apps can call it.",
-                        caption, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        "If the Approvals API offers none in your tenant, only Microsoft's own apps can call it.", caption, MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return null;
                 }
             }
         }
 
-        /// <summary>Entra errors that mean the app registration (client ID or its set-up) is wrong, so asking again may help.</summary>
-        private static bool IsAppRegistrationError(MsalServiceException ex)
-        {
-            // AADSTS700016 app not found in the tenant, AADSTS50011 redirect URI not registered,
-            // AADSTS7000218 public client flows not allowed, AADSTS90002 tenant not found, AADSTS65002 a Microsoft client
-            // not pre-authorised for the resource, AADSTS650057 the permission is not on the app, AADSTS53003 blocked by
-            // Conditional Access, AADSTS500113 no reply address registered.
-            return ex.ErrorCode == "unauthorized_client" || ex.ErrorCode == "invalid_client"
-                || new[] { "AADSTS700016", "AADSTS50011", "AADSTS7000218", "AADSTS90002", "AADSTS65002", "AADSTS650057", "AADSTS53003", "AADSTS500113" }.Any(ex.Message.Contains);
-        }
+        /// <summary>
+        /// Entra errors that mean the app registration is wrong, so asking again may help: app not found (AADSTS700016),
+        /// redirect URI (50011), public client flows (7000218), tenant (90002), client not pre-authorised (65002),
+        /// permission not on the app (650057), Conditional Access (53003), no reply address (500113).
+        /// </summary>
+        private static bool IsAppRegistrationError(MsalServiceException ex) => ex.ErrorCode == "unauthorized_client" || ex.ErrorCode == "invalid_client"
+            || new[] { "AADSTS700016", "AADSTS50011", "AADSTS7000218", "AADSTS90002", "AADSTS65002", "AADSTS650057", "AADSTS53003", "AADSTS500113" }.Any(ex.Message.Contains);
 
-        private static string FirstLine(string text)
-        {
-            var end = text.IndexOfAny(new[] { '\r', '\n' });
-            return end < 0 ? text : text.Substring(0, end);
-        }
-
-        /// <summary>Signs in, does an action to each target, shows a summary and reloads.</summary>
-        /// <param name="caption">The message boxes' title.</param>
-        /// <param name="doing">For the progress message, such as "Approving".</param>
-        /// <param name="done">For the summary, such as "approved".</param>
-        /// <param name="describe">How a target is named.</param>
-        /// <param name="act">Does it as the signed-in user with their token; returns a warning or null.</param>
-        /// <param name="resource">What the token is for: the Teams Approvals API if null, or e.g. Microsoft Graph.</param>
+        /// <summary>
+        /// Signs in, runs <paramref name="act"/> on each target as the signed-in user (it returns a warning or null), shows
+        /// a summary titled <paramref name="caption"/> ("3 of 4 <paramref name="done"/>") and reloads.
+        /// </summary>
         private async void Run<T>(string caption, string doing, string done, EnvironmentInfo environment, List<T> targets, Func<T, string> describe,
             Func<ApprovalActionService, T, UserOption, string, string> act, string resource = null)
         {
-            if (settings == null)
-            {
-                settings = new Settings();
-            }
-
+            settings = settings ?? new Settings();
             var journal = new SettingsJournal(this, ConnectionDetail?.WebApplicationUrl);
             var signIn = await GetTeamsApprovalsTokenAsync(environment.TenantId, caption, resource);
-            if (signIn == null)
-            {
-                return;
-            }
-
+            if (signIn == null) return;
             WorkAsync(new WorkAsyncInfo
             {
                 Message = doing + "...",
                 Work = (worker, args) =>
                 {
                     var actions = new ApprovalActionService(Service) { Journal = journal };
-                    var signedInUser = actions.FindUser(signIn.Account.Username)
-                        ?? throw new InvalidOperationException(
-                            "You signed in to Teams Approvals as " + signIn.Account.Username + ", but no user in this environment " +
-                            "has that sign-in name or email.");
-
-                    var failures = new List<string>();
-                    var warnings = new List<string>();
+                    var signedInUser = actions.FindUser(signIn.Account.Username) ?? throw new InvalidOperationException(
+                        "You signed in to Teams Approvals as " + signIn.Account.Username + ", but no user in this environment has that sign-in name or email.");
+                    var (failures, warnings) = (new List<string>(), new List<string>());
                     for (var i = 0; i < targets.Count; i++)
                     {
-                        var target = targets[i];
-                        worker.ReportProgress(100 * i / targets.Count, doing + " " + (i + 1) + " of " + targets.Count + ": " + describe(target));
+                        worker.ReportProgress(100 * i / targets.Count, doing + " " + (i + 1) + " of " + targets.Count + ": " + describe(targets[i]));
                         try
                         {
-                            var warning = act(actions, target, signedInUser, signIn.AccessToken);
-                            if (warning != null)
-                            {
-                                warnings.Add(describe(target) + ": " + warning);
-                            }
+                            if (act(actions, targets[i], signedInUser, signIn.AccessToken) is string warning) warnings.Add(describe(targets[i]) + ": " + warning);
                         }
                         catch (Exception ex)
                         {
-                            failures.Add(describe(target) + ": " + ex.Message);
+                            failures.Add(describe(targets[i]) + ": " + ex.Message);
                         }
                     }
 
@@ -792,36 +544,20 @@ namespace ApprovalAdministrationTool
                     }
 
                     var (failures, warnings) = (Tuple<List<string>, List<string>>)args.Result;
-                    var summary = (targets.Count - failures.Count) + " of " + targets.Count + " " + done + ".";
-                    if (failures.Count > 0)
-                    {
-                        summary += "\n\nNot " + done + ":\n" + string.Join("\n\n", failures);
-                    }
-
-                    if (warnings.Count > 0)
-                    {
-                        summary += "\n\nWarnings:\n" + string.Join("\n\n", warnings);
-                    }
-
-                    MessageBox.Show(summary, caption, MessageBoxButtons.OK,
-                        failures.Count == 0 && warnings.Count == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
-
+                    MessageBox.Show((targets.Count - failures.Count) + " of " + targets.Count + " " + done + "."
+                        + (failures.Count > 0 ? "\n\nNot " + done + ":\n" + string.Join("\n\n", failures) : string.Empty)
+                        + (warnings.Count > 0 ? "\n\nWarnings:\n" + string.Join("\n\n", warnings) : string.Empty),
+                        caption, MessageBoxButtons.OK, failures.Count == 0 && warnings.Count == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
                     ExecuteMethod(LoadApprovals);
                 },
             });
         }
 
-        /// <summary>Shows or hides the query panel (and its resize bar).</summary>
-        private void tsbModifyQuery_CheckedChanged(object sender, EventArgs e)
-        {
-            queryEditor.Visible = tsbModifyQuery.Checked;
-            splitterQuery.Visible = tsbModifyQuery.Checked;
-        }
+        // ---------------------------------------------------------------- toolbar and search
 
-        /// <summary>
-        /// Run in the query panel: clears the grid's column filters and search (the query already includes them), then
-        /// reloads the approvals with the edited filter (Refresh keeps using it).
-        /// </summary>
+        private void tsbModifyQuery_CheckedChanged(object sender, EventArgs e) => queryEditor.Visible = splitterQuery.Visible = tsbModifyQuery.Checked;
+
+        /// <summary>Run in the query panel: clears the grid's filters and search (the query has them) and reloads with it.</summary>
         private void QueryEditor_RunRequested(object sender, string filterXml)
         {
             searchDelay.Stop();
@@ -829,7 +565,6 @@ namespace ApprovalAdministrationTool
             tstSearch.Clear();
             tstSearch.TextChanged += tstSearch_TextChanged;
             dataGridControl1.ClearFilters();
-
             activeFilterXml = filterXml;
             ExecuteMethod(LoadApprovals);
         }
@@ -850,29 +585,17 @@ namespace ApprovalAdministrationTool
         /// <summary>Escape clears the search; Enter searches straight away.</summary>
         private void tstSearch_KeyDown(object sender, KeyEventArgs e)
         {
-            if (e.KeyCode == Keys.Escape)
-            {
-                tstSearch.Clear();
-                e.SuppressKeyPress = true;
-            }
-            else if (e.KeyCode == Keys.Enter)
-            {
-                searchDelay_Tick(sender, e);
-                e.SuppressKeyPress = true;
-            }
+            if (e.KeyCode == Keys.Escape) tstSearch.Clear();
+            else if (e.KeyCode == Keys.Enter) searchDelay_Tick(sender, e);
+            else return;
+            e.SuppressKeyPress = true;
         }
 
-        private void tslSearchIcon_Click(object sender, EventArgs e)
-        {
-            tstSearch.Focus();
-        }
+        private void tslSearchIcon_Click(object sender, EventArgs e) => tstSearch.Focus();
 
         /// <summary>Stretches the search box across the toolbar.</summary>
-        private void toolStripSearch_Resize(object sender, EventArgs e)
-        {
-            var available = toolStripSearch.ClientSize.Width - tslSearchIcon.Width - toolStripSearch.Padding.Horizontal - 16;
-            tstSearch.Width = Math.Max(150, available);
-        }
+        private void toolStripSearch_Resize(object sender, EventArgs e) =>
+            tstSearch.Width = Math.Max(150, toolStripSearch.ClientSize.Width - tslSearchIcon.Width - toolStripSearch.Padding.Horizontal - 16);
 
         private void ApprovalAdminControl_Load(object sender, EventArgs e)
         {
@@ -882,18 +605,11 @@ namespace ApprovalAdministrationTool
                 LogWarning("Settings not found => a new settings file has been created!");
             }
 
-            if (settings.BorrowedRows == null)
-            {
-                settings.BorrowedRows = new List<BorrowedRow>();
-            }
-
-            // Asks for a connection first when there is none, then runs LoadApprovals.
-            ExecuteMethod(LoadApprovals);
+            settings.BorrowedRows = settings.BorrowedRows ?? new List<BorrowedRow>();
+            ExecuteMethod(LoadApprovals); // asks for a connection first when there is none
         }
 
-        /// <summary>
-        /// Loads the approvals from the connected environment into the grid. The query runs off the UI thread.
-        /// </summary>
+        /// <summary>Loads the approvals (and, once per connection, the admin check) off the UI thread into the grid.</summary>
         private void LoadApprovals()
         {
             WorkAsync(new WorkAsyncInfo
@@ -905,8 +621,7 @@ namespace ApprovalAdministrationTool
                     {
                         try
                         {
-                            adminAccess = new ApprovalActionService(Service).GetAdminAccess();
-                            accessProblem = null;
+                            (adminAccess, accessProblem) = (new ApprovalActionService(Service).GetAdminAccess(), null);
                         }
                         catch (Exception ex)
                         {
@@ -929,35 +644,18 @@ namespace ApprovalAdministrationTool
                     queryEditor.SetQueryParts(result.FetchXmlPrefix, result.FetchXmlSuffix);
                     queryEditor.SetTableColumns(result.TableColumns);
                     UpdateActionButtons();
-
-                    if (result.Approvals.Rows.Count == 0)
-                    {
-                        MessageBox.Show("No approvals match the query.", "Approvals", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    }
-
-                    if (adminAccess?.IsSystemAdministrator == true)
-                    {
-                        OfferLeftovers();
-                    }
+                    if (result.Approvals.Rows.Count == 0) Tell("No approvals match the query.", "Approvals");
+                    if (adminAccess?.IsSystemAdministrator == true) OfferLeftovers();
                 }
             });
         }
 
-        /// <summary>
-        /// Reloads the approvals (asking for a connection first if there is none).
-        /// </summary>
-        private void tsbRefresh_Click(object sender, EventArgs e)
-        {
-            ExecuteMethod(LoadApprovals);
-        }
+        private void tsbRefresh_Click(object sender, EventArgs e) => ExecuteMethod(LoadApprovals);
 
-        /// <summary>
-        /// Swaps the grid headers between friendly names and logical names; the button shows what the next press does.
-        /// </summary>
+        /// <summary>Swaps the grid headers between friendly and logical names; the button shows what the next press does.</summary>
         private void tsbHeaderNames_Click(object sender, EventArgs e)
         {
-            showLogicalNames = !showLogicalNames;
-            dataGridControl1.UseLogicalNameHeaders(showLogicalNames);
+            dataGridControl1.UseLogicalNameHeaders(showLogicalNames = !showLogicalNames);
             tsbHeaderNames.Text = showLogicalNames ? "Show friendly names" : "Show logical names";
         }
 
@@ -968,34 +666,25 @@ namespace ApprovalAdministrationTool
             MessageBox.Show("Settings have been reset to default.", "Settings Reset", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
-        /// <summary>
-        /// Occurs when the tool is closed: saves the settings.
-        /// </summary>
         private void ApprovalAdminControl_OnCloseTool(object sender, EventArgs e)
         {
-            if (settings != null)
-            {
-                SaveSettings();
-            }
+            if (settings != null) SaveSettings();
         }
 
-        /// <summary>
-        /// Occurs when the connection has been updated in XrmToolBox.
-        /// </summary>
         public override void UpdateConnection(IOrganizationService newService, ConnectionDetail detail, string actionName, object parameter)
         {
             base.UpdateConnection(newService, detail, actionName, parameter);
-            profilePhotos = new ProfilePhotos();
-            tenantId = null;
-            adminAccess = null;
-            accessProblem = null;
-            leftoversOffered = false;
+            (profilePhotos, tenantId, adminAccess, accessProblem, leftoversOffered) = (new ProfilePhotos(), null, null, null, false);
+            if (settings == null || detail == null) return; // settings is null until Load, which loads the approvals itself
+            settings.LastUsedOrganizationWebappUrl = detail.WebApplicationUrl;
+            LogInfo("Connection has changed to: {0}", detail.WebApplicationUrl);
 
-            if (settings != null && detail != null)
-            {
-                settings.LastUsedOrganizationWebappUrl = detail.WebApplicationUrl;
-                LogInfo("Connection has changed to: {0}", detail.WebApplicationUrl);
-            }
+            // Switched while open (no action waiting on the connection): the rows shown belong to the old environment, so
+            // drop them before anything can be ticked or acted on, and load the new environment's.
+            if (!string.IsNullOrEmpty(actionName)) return;
+            dataGridControl1.Clear();
+            UpdateActionButtons();
+            ExecuteMethod(LoadApprovals);
         }
     }
 }

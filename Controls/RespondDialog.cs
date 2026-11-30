@@ -7,7 +7,7 @@ using System.Windows.Forms;
 namespace ApprovalAdministrationTool.Controls
 {
     /// <summary>
-    /// The Approve, Reject, Cancel and Remind window: a comment box at the top, then what the action applies to (tick to
+    /// The Approve, Reject and Cancel window: a comment box at the top, then what the action applies to (tick to
     /// include). Approvals with custom responses get a dropdown each to pick the response. The button names the action;
     /// Enter does not press it, because these actions cannot be undone.
     /// </summary>
@@ -66,10 +66,7 @@ namespace ApprovalAdministrationTool.Controls
                     var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, Name = "response" + responseBoxes.Count };
                     box.Items.AddRange(item.Choices.Cast<object>().ToArray());
                     var preselect = item.Choices.FirstOrDefault(choice => string.Equals(choice, item.Preselect, StringComparison.OrdinalIgnoreCase));
-                    if (preselect != null)
-                    {
-                        box.SelectedItem = preselect;
-                    }
+                    if (preselect != null) box.SelectedItem = preselect;
 
                     box.SelectedIndexChanged += (sender, e) => UpdateOk(-1, CheckState.Indeterminate);
                     responseBoxes[item] = box;
@@ -80,16 +77,10 @@ namespace ApprovalAdministrationTool.Controls
                 layout.Controls.Add(grid);
             }
 
-            foreach (var note in notes ?? Array.Empty<string>())
-            {
-                layout.Controls.Add(Note(note));
-            }
+            foreach (var note in notes ?? Array.Empty<string>()) layout.Controls.Add(Note(note));
 
             layout.Controls.Add(Note(explanation));
-            if (skipped.Count > 0)
-            {
-                layout.Controls.Add(Note("Skipped: " + string.Join("; ", skipped)));
-            }
+            if (skipped.Count > 0) layout.Controls.Add(Note("Skipped: " + string.Join("; ", skipped)));
 
             buttonText = button;
             okButton.Text = button;
@@ -103,10 +94,7 @@ namespace ApprovalAdministrationTool.Controls
             Controls.Add(layout);
             CancelButton = closeButton;
 
-            foreach (var item in itemList)
-            {
-                list.Items.Add(item, item.Ticked);
-            }
+            foreach (var item in itemList) list.Items.Add(item, item.Ticked);
 
             list.ItemCheck += (sender, e) => UpdateOk(e.Index, e.NewValue);
             UpdateOk(-1, CheckState.Indeterminate);
@@ -144,10 +132,7 @@ namespace ApprovalAdministrationTool.Controls
             set
             {
                 var heading = Controls.Count > 0 ? Controls[0].Controls.OfType<Label>().FirstOrDefault(label => label.Name == "responseHeading") : null;
-                if (heading != null)
-                {
-                    heading.Text = value;
-                }
+                if (heading != null) heading.Text = value;
             }
         }
 

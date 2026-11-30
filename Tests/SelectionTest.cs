@@ -98,6 +98,13 @@ static class SelectionTest
         Check(ticked().Count == 0 && tickEvents == 1, "reload drops ticks for approvals no longer loaded");
         var row = (DataRow)gridType.GetMethod("FindApproval").Invoke(grid, new object[] { idAt(0) });
         Check(row != null && ((string)row[details]).StartsWith("**Details for**"), "FindApproval returns the row with its hidden details");
+
+        // A connection switch empties the grid first: nothing from the old environment can be ticked or acted on.
+        click(0);
+        var columnsBefore = view.Columns.Count;
+        gridType.GetMethod("Clear").Invoke(grid, null); Application.DoEvents();
+        Check(view.Rows.Count == 0 && view.Columns.Count == columnsBefore && view.Columns["select"] != null, "Clear empties the rows but keeps the columns");
+        Check(ticked().Count == 0 && preview() == null, "Clear drops the ticks and the preview");
         form.Close();
 
         // ---- HTML pane

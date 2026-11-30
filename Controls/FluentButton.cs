@@ -131,26 +131,17 @@ namespace ApprovalAdministrationTool.Controls
                 g.FillPath(fill, shape);
                 if (!Enabled)
                 {
-                    using (var border = new Pen(DisabledBorder))
-                    {
-                        g.DrawPath(border, shape);
-                    }
+                    using (var border = new Pen(DisabledBorder)) g.DrawPath(border, shape);
                 }
             }
 
             if (Focused && ShowFocusCues && Enabled)
             {
                 using (var ring = new Pen(FocusRing, 2F))
-                using (var shape = RoundedRectangle(new Rectangle(1, 1, Width - 3, Height - 3), CornerRadius))
-                {
-                    g.DrawPath(ring, shape);
-                }
+                using (var shape = RoundedRectangle(new Rectangle(1, 1, Width - 3, Height - 3), CornerRadius)) g.DrawPath(ring, shape);
 
                 using (var inner = new Pen(OnBrand, 1F))
-                using (var shape = RoundedRectangle(new Rectangle(3, 3, Width - 7, Height - 7), CornerRadius - 1))
-                {
-                    g.DrawPath(inner, shape);
-                }
+                using (var shape = RoundedRectangle(new Rectangle(3, 3, Width - 7, Height - 7), CornerRadius - 1)) g.DrawPath(inner, shape);
             }
 
             TextRenderer.DrawText(g, Text, Font, ClientRectangle, Enabled ? OnBrand : DisabledText,

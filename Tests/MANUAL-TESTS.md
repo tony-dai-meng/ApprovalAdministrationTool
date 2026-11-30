@@ -42,10 +42,11 @@ Notes:
 ## 5. Remind
 
 - [ ] Send a reminder to a colleague who's fine getting one, or a test account. You can't remind yourself.
-- [ ] If you and the approver already have a one-on-one Teams chat, the reminder arrives there.
-- [ ] If you don't, the tool says it emailed the approver instead. Check the email arrived (it's also in your Sent
-  Items).
-- [ ] If both are refused, you get one error listing each refusal, and nothing is sent.
+- [ ] The Remind window opens on your default subject and message. The preview fills in the first approver ticked.
+- [ ] The Insert buttons put a placeholder at the cursor, and "Reset to the tool's default wording" puts the original back.
+- [ ] Change the wording and send: you're asked whether to make it your default. Say Yes, then open Remind again and
+  check it starts on your wording (also after restarting XrmToolBox). Say No another time and check the default is unchanged.
+- [ ] The email arrives with the placeholders filled in and a clickable link. It's also in your Sent Items.
 
 Notes:
 

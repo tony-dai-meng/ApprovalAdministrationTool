@@ -2,9 +2,7 @@ using System.Collections.Generic;
 
 namespace ApprovalAdministrationTool.Models
 {
-    /// <summary>
-    /// Hover-text definitions for the approval columns, shown on the grid's column headers.
-    /// </summary>
+    /// <summary>Hover-text definitions for the approval columns, shown on the grid's column headers.</summary>
     /// <remarks>
     /// Sources (read November 2026):
     /// - Microsoft Learn, Dataverse table reference for msdyn_flow_approval: column descriptions, types, lengths,

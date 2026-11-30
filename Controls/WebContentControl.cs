@@ -61,10 +61,7 @@ namespace ApprovalAdministrationTool.Controls
         public void ShowApproval(string title, string subtitle, string detailsMarkdown)
         {
             var body = "<h1 class=\"title\">" + WebUtility.HtmlEncode(title ?? string.Empty) + "</h1>";
-            if (!string.IsNullOrWhiteSpace(subtitle))
-            {
-                body += "<p class=\"meta\">" + WebUtility.HtmlEncode(subtitle) + "</p>";
-            }
+            if (!string.IsNullOrWhiteSpace(subtitle)) body += "<p class=\"meta\">" + WebUtility.HtmlEncode(subtitle) + "</p>";
 
             body += "<div id=\"" + FlowElementId + "\"></div>";
             body += "<hr class=\"split\">";
@@ -75,10 +72,7 @@ namespace ApprovalAdministrationTool.Controls
         }
 
         /// <summary>Shows a short message instead of an approval.</summary>
-        public void ShowMessage(string message)
-        {
-            SetBody("<p class=\"empty\">" + WebUtility.HtmlEncode(message) + "</p>");
-        }
+        public void ShowMessage(string message) => SetBody("<p class=\"empty\">" + WebUtility.HtmlEncode(message) + "</p>");
 
         /// <summary>
         /// Puts the approval's flow chart (HTML from <see cref="ApprovalFlowHtml"/>) under its title, replacing the one
@@ -117,10 +111,7 @@ namespace ApprovalAdministrationTool.Controls
             var shown = browser.Document?.Body?.GetAttribute("data-page");
             if (shown != pageNumber.ToString())
             {
-                if (reloads++ < 3)
-                {
-                    browser.DocumentText = page;
-                }
+                if (reloads++ < 3) browser.DocumentText = page;
 
                 return;
             }
@@ -147,10 +138,7 @@ namespace ApprovalAdministrationTool.Controls
         /// <summary>Keeps the pane on the rendered details: links open in the default browser (or mail app) instead.</summary>
         private void Browser_Navigating(object sender, WebBrowserNavigatingEventArgs e)
         {
-            if (e.Url == null || e.Url.ToString() == "about:blank")
-            {
-                return;
-            }
+            if (e.Url == null || e.Url.ToString() == "about:blank") return;
 
             e.Cancel = true;
             if (e.Url.Scheme == Uri.UriSchemeHttp || e.Url.Scheme == Uri.UriSchemeHttps || e.Url.Scheme == Uri.UriSchemeMailto)

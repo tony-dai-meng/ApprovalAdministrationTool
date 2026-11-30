@@ -74,10 +74,7 @@ namespace ApprovalAdministrationTool.Controls
         private static void Stage(StringBuilder html, string heading, System.Collections.Generic.IEnumerable<FlowPerson> people, Func<FlowPerson, byte[]> photo)
         {
             html.Append("<td class=\"stage\"><div class=\"stage\"><div class=\"head\">").Append(Encode(heading)).Append("</div>");
-            foreach (var person in people)
-            {
-                Person(html, person, photo(person));
-            }
+            foreach (var person in people) Person(html, person, photo(person));
 
             html.Append("</div></td>");
         }
@@ -90,10 +87,7 @@ namespace ApprovalAdministrationTool.Controls
                 : "<div class=\"cue\"></div>");
 
             html.Append("<div class=\"ring\"><div class=\"circle\">");
-            if (photo != null && photo.Length > 0)
-            {
-                html.Append("<img alt=\"\" src=\"data:").Append(ImageType(photo)).Append(";base64,").Append(Convert.ToBase64String(photo)).Append("\">");
-            }
+            if (photo != null && photo.Length > 0) html.Append("<img alt=\"\" src=\"data:").Append(ImageType(photo)).Append(";base64,").Append(Convert.ToBase64String(photo)).Append("\">");
             else
             {
                 html.Append("<div class=\"initials\" style=\"background:").Append(Colour(person.Name)).Append("\">")
@@ -101,23 +95,14 @@ namespace ApprovalAdministrationTool.Controls
             }
 
             html.Append("</div>");
-            if (person.State == FlowState.Approved || person.State == FlowState.Rejected)
-            {
-                html.Append("<div class=\"badge\">").Append(person.State == FlowState.Approved ? "&#10003;" : "&#10005;").Append("</div>");
-            }
+            if (person.State == FlowState.Approved || person.State == FlowState.Rejected) html.Append("<div class=\"badge\">").Append(person.State == FlowState.Approved ? "&#10003;" : "&#10005;").Append("</div>");
 
             html.Append("</div>");
             html.Append("<div class=\"name\">").Append(Encode(person.Name)).Append("</div>");
-            if (!string.IsNullOrWhiteSpace(person.JobTitle))
-            {
-                html.Append("<div class=\"job\">").Append(Encode(person.JobTitle)).Append("</div>");
-            }
+            if (!string.IsNullOrWhiteSpace(person.JobTitle)) html.Append("<div class=\"job\">").Append(Encode(person.JobTitle)).Append("</div>");
 
             var state = StateText(person);
-            if (state != null)
-            {
-                html.Append("<div class=\"state\">").Append(Encode(state)).Append("</div>");
-            }
+            if (state != null) html.Append("<div class=\"state\">").Append(Encode(state)).Append("</div>");
 
             html.Append("</div>");
         }
@@ -142,10 +127,7 @@ namespace ApprovalAdministrationTool.Controls
             var words = (name ?? string.Empty).Split(new[] { ' ', '\t', '.', '-', '_' }, StringSplitOptions.RemoveEmptyEntries)
                 .Where(word => char.IsLetterOrDigit(word[0]))
                 .ToList();
-            if (words.Count == 0)
-            {
-                return "?";
-            }
+            if (words.Count == 0) return "?";
 
             var initials = words.Count == 1 ? words[0].Substring(0, 1) : words[0].Substring(0, 1) + words[words.Count - 1].Substring(0, 1);
             return initials.ToUpperInvariant();
@@ -155,10 +137,7 @@ namespace ApprovalAdministrationTool.Controls
         private static string Colour(string name)
         {
             var hash = 0;
-            foreach (var c in name ?? string.Empty)
-            {
-                hash = unchecked(hash * 31 + c);
-            }
+            foreach (var c in name ?? string.Empty) hash = unchecked(hash * 31 + c);
 
             return InitialsColours[(hash & 0x7fffffff) % InitialsColours.Length];
         }

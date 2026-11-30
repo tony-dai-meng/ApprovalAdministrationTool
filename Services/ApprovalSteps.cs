@@ -41,18 +41,12 @@ namespace ApprovalAdministrationTool.Services
         /// Whether a request on <paramref name="requestStep"/> is on <paramref name="currentStep"/>. A missing number
         /// counts as step 0 (the only step of an approval that is not sequential).
         /// </summary>
-        public static bool IsCurrent(int? requestStep, int? currentStep)
-        {
-            return (requestStep ?? 0) == (currentStep ?? 0);
-        }
+        public static bool IsCurrent(int? requestStep, int? currentStep) => (requestStep ?? 0) == (currentStep ?? 0);
 
         /// <summary>Throws if the request is no longer on its approval's current step (that step was answered meanwhile).</summary>
         public static void CheckCurrent(Entity request, Entity approval)
         {
-            if (!IsCurrent(request.GetAttributeValue<int?>(RequestStep), approval.GetAttributeValue<int?>(CurrentStep)))
-            {
-                throw new InvalidOperationException("The approval has moved on to another step in the meantime. Refresh and try again.");
-            }
+            if (!IsCurrent(request.GetAttributeValue<int?>(RequestStep), approval.GetAttributeValue<int?>(CurrentStep))) throw new InvalidOperationException("The approval has moved on to another step in the meantime. Refresh and try again.");
         }
     }
 }

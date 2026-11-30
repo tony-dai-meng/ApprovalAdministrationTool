@@ -31,20 +31,14 @@ namespace ApprovalAdministrationTool.Services
             var prefix = new StringBuilder();
             prefix.Append("<fetch>\r\n");
             prefix.Append("  <entity name=\"").Append(ApprovalColumns.EntityName).Append("\">\r\n");
-            foreach (var column in columns)
-            {
-                prefix.Append("    <attribute name=\"").Append(SecurityElement.Escape(column)).Append("\" />\r\n");
-            }
+            foreach (var column in columns) prefix.Append("    <attribute name=\"").Append(SecurityElement.Escape(column)).Append("\" />\r\n");
 
             prefix.Append("    <order attribute=\"createdon\" descending=\"true\" />");
             return prefix.ToString();
         }
 
         /// <summary>The whole query: the fixed start, the filter (may be empty) and the fixed end.</summary>
-        public static string Compose(string prefix, string filter, string suffix)
-        {
-            return prefix + "\r\n" + (filter ?? string.Empty).Trim() + "\r\n" + suffix;
-        }
+        public static string Compose(string prefix, string filter, string suffix) => prefix + "\r\n" + (filter ?? string.Empty).Trim() + "\r\n" + suffix;
 
         /// <summary>
         /// The query to send for one page of results: XML comments removed, and the fetch element's page, count and

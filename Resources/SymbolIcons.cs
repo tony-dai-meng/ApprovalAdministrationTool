@@ -31,15 +31,9 @@ namespace ApprovalAdministrationTool
         public static Image Create(char glyph, int size, Color color)
         {
             string fontName;
-            using (var installed = new InstalledFontCollection())
-            {
-                fontName = IconFonts.FirstOrDefault(name => installed.Families.Any(family => family.Name == name));
-            }
+            using (var installed = new InstalledFontCollection()) fontName = IconFonts.FirstOrDefault(name => installed.Families.Any(family => family.Name == name));
 
-            if (fontName == null)
-            {
-                return null;
-            }
+            if (fontName == null) return null;
 
             var image = new Bitmap(size, size);
             using (var graphics = Graphics.FromImage(image))

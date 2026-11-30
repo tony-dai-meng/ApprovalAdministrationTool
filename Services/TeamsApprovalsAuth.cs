@@ -106,10 +106,7 @@ namespace ApprovalAdministrationTool.Services
                 var account = string.IsNullOrEmpty(userName)
                     ? accounts.FirstOrDefault()
                     : accounts.FirstOrDefault(a => string.Equals(a.Username, userName, StringComparison.OrdinalIgnoreCase));
-                if (account == null)
-                {
-                    return null;
-                }
+                if (account == null) return null;
 
                 var result = await app.AcquireTokenSilent(new[] { resource + "/.default" }, account).ExecuteAsync().ConfigureAwait(false);
                 return result.AccessToken;
@@ -130,10 +127,7 @@ namespace ApprovalAdministrationTool.Services
         /// <summary>The saved sign-in, or nothing if there is none or it cannot be decrypted (another user or PC).</summary>
         private static byte[] Unprotect(string saved)
         {
-            if (string.IsNullOrEmpty(saved))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(saved)) return null;
 
             try
             {

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  XrmToolBox Tool Library package. Build Release first, then open this file in NuGet Package Explorer (or run
+  nuget pack) and publish to nuget.org. Keep <version> equal to AssemblyVersion in Properties\AssemblyInfo.cs, or the
+  tool always shows as having an update. Third-party DLLs go in Plugins\ApprovalAdministrationTool\ (loaded by
+  ApprovalPlugin's AssemblyResolve handler); DLLs XrmToolBox already ships are left out.
+-->
+<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
+  <metadata>
+    <id>ApprovalAdministrationTool</id>
+    <version>1.2026.11.2</version>
+    <title>PA Approval Admin Tool</title>
+    <authors>Tony Dai</authors>
+    <owners>Tony Dai</owners>
+    <projectUrl>https://github.com/tony-dai-meng/ApprovalAdministrationTool</projectUrl>
+    <repository type="git" url="https://github.com/tony-dai-meng/ApprovalAdministrationTool" branch="master" />
+    <iconUrl>https://raw.githubusercontent.com/tony-dai-meng/ApprovalAdministrationTool/master/Media/Images/ThumbsUp.png</iconUrl>
+    <license type="file">LICENSE.txt</license>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <description>Empower your Approval Administration Functions: Delegate, Approve on behalf of another user and more! Find Power Automate approvals across the environment, see who they are waiting on and the flow they came from, then approve, reject, cancel, reassign or send a reminder for one or many at once.</description>
+    <summary>Empower your Approval Administration Functions: Delegate, Approve on behalf of another user and more!</summary>
+    <releaseNotes>1.2026.11.2: Reminders are now always emails, with a subject and message you can edit each time (placeholders such as [First name], [Title] and [Link], and a preview) and keep as your default. Switching connection reloads the approvals for the new environment.
+
+1.2026.11.1: Sequential approvals, approval flow chart, custom responses, reminders by Teams chat or email, approve, reject, cancel and reassign through the Teams Approvals API, and safety checks for admin actions.</releaseNotes>
+    <copyright>Copyright © 2025 Tony Dai</copyright>
+    <tags>XrmToolBox Plugins Approvals PowerAutomate Flow Admin</tags>
+    <dependencies>
+      <dependency id="XrmToolBox" version="1.2025.10.74" />
+    </dependencies>
+  </metadata>
+  <files>
+    <file src="LICENSE.txt" target="" />
+    <file src="bin\Release\ApprovalAdministrationTool.dll" target="lib\net48\Plugins" />
+    <file src="bin\Release\Microsoft.Identity.Client.dll" target="lib\net48\Plugins\ApprovalAdministrationTool" />
+    <file src="bin\Release\Microsoft.IdentityModel.Abstractions.dll" target="lib\net48\Plugins\ApprovalAdministrationTool" />
+    <file src="bin\Release\Markdig.dll" target="lib\net48\Plugins\ApprovalAdministrationTool" />
+  </files>
+</package>

@@ -53,10 +53,7 @@ namespace ApprovalAdministrationTool.Controls
 
             // Whose requests move: only asked when an approval waits on more than one person.
             var multiApprover = requests.GroupBy(r => r.ApprovalId).Any(g => g.Count() > 1);
-            foreach (var request in requests)
-            {
-                requestList.Items.Add(new RequestItem(request), !multiApprover || requests.Count(r => r.ApprovalId == request.ApprovalId) == 1);
-            }
+            foreach (var request in requests) requestList.Items.Add(new RequestItem(request), !multiApprover || requests.Count(r => r.ApprovalId == request.ApprovalId) == 1);
 
             if (multiApprover)
             {
@@ -148,29 +145,18 @@ namespace ApprovalAdministrationTool.Controls
         /// <summary>When the box loses focus, picks the only match (or an exact one) for what was typed.</summary>
         private void PickTypedPerson()
         {
-            if (peopleBox.SelectedItem != null || peopleBox.Items.Count == 0)
-            {
-                return;
-            }
+            if (peopleBox.SelectedItem != null || peopleBox.Items.Count == 0) return;
 
             var exact = peopleBox.Items.Cast<UserOption>().FirstOrDefault(person =>
                 string.Equals(person.Name, peopleBox.Text.Trim(), StringComparison.CurrentCultureIgnoreCase)
                 || string.Equals(person.Email, peopleBox.Text.Trim(), StringComparison.CurrentCultureIgnoreCase));
-            if (exact != null || peopleBox.Items.Count == 1)
-            {
-                peopleBox.SelectedItem = exact ?? peopleBox.Items[0];
-            }
+            if (exact != null || peopleBox.Items.Count == 1) peopleBox.SelectedItem = exact ?? peopleBox.Items[0];
         }
 
-        /// <summary>
-        /// Why none of the ticked requests can go to this person (e.g. "already on step 3"), or null if at least one can.
-        /// </summary>
+        /// <summary>Why none of the ticked requests can go to this person (e.g. "already on step 3"), or null if at least one can.</summary>
         private string WhyNot(UserOption person, IReadOnlyList<PendingRequest> selected)
         {
-            if (person == null || selected.Count == 0)
-            {
-                return null;
-            }
+            if (person == null || selected.Count == 0) return null;
 
             var reasons = selected.Select(request => request.WhyNotReassignTo(person.Id)).ToList();
             return reasons.All(reason => reason != null) ? reasons.Distinct().Count() == 1 ? reasons[0] : "already in these approvals" : null;
@@ -180,10 +166,7 @@ namespace ApprovalAdministrationTool.Controls
         private void DrawPerson(object sender, DrawItemEventArgs e)
         {
             e.DrawBackground();
-            if (e.Index < 0 || e.Index >= peopleBox.Items.Count)
-            {
-                return;
-            }
+            if (e.Index < 0 || e.Index >= peopleBox.Items.Count) return;
 
             var person = (UserOption)peopleBox.Items[e.Index];
             var why = WhyNot(person, SelectedRequests);
@@ -217,10 +200,7 @@ namespace ApprovalAdministrationTool.Controls
 
         private sealed class RequestItem
         {
-            public RequestItem(PendingRequest request)
-            {
-                Request = request;
-            }
+            public RequestItem(PendingRequest request) => Request = request;
 
             public PendingRequest Request { get; }
 

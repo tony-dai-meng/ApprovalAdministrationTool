@@ -11,10 +11,7 @@ namespace ApprovalAdministrationTool.Controls
 
         public static void Set(TextBox textBox, string text)
         {
-            if (textBox.IsHandleCreated)
-            {
-                SendMessage(textBox.Handle, EM_SETCUEBANNER, (IntPtr)1, text);
-            }
+            if (textBox.IsHandleCreated) SendMessage(textBox.Handle, EM_SETCUEBANNER, (IntPtr)1, text);
 
             textBox.HandleCreated += (sender, e) => SendMessage(textBox.Handle, EM_SETCUEBANNER, (IntPtr)1, text);
         }
@@ -24,10 +21,7 @@ namespace ApprovalAdministrationTool.Controls
         /// <summary>Grey placeholder text in an empty editable combo box.</summary>
         public static void SetComboBox(ComboBox comboBox, string text)
         {
-            if (comboBox.IsHandleCreated)
-            {
-                SendMessage(comboBox.Handle, CB_SETCUEBANNER, IntPtr.Zero, text);
-            }
+            if (comboBox.IsHandleCreated) SendMessage(comboBox.Handle, CB_SETCUEBANNER, IntPtr.Zero, text);
 
             comboBox.HandleCreated += (sender, e) => SendMessage(comboBox.Handle, CB_SETCUEBANNER, IntPtr.Zero, text);
         }

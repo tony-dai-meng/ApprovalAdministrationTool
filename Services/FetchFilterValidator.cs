@@ -33,10 +33,7 @@ namespace ApprovalAdministrationTool.Services
 
             public bool IsError { get; }
 
-            public override string ToString()
-            {
-                return (Line > 0 ? "Line " + Line + ", column " + Column + ": " : string.Empty) + Message;
-            }
+            public override string ToString() => (Line > 0 ? "Line " + Line + ", column " + Column + ": " : string.Empty) + Message;
         }
 
         private static readonly Dictionary<string, string[]> AllowedAttributes = new Dictionary<string, string[]>
@@ -133,46 +130,31 @@ namespace ApprovalAdministrationTool.Services
                 }
             }
 
-            foreach (var text in element.Nodes().OfType<XText>().Where(text => text.Value.Trim().Length > 0 && name != "value"))
-            {
-                problems.Add(Error(text, "Text is not allowed inside <" + name + ">: \"" + Shorten(text.Value.Trim()) + "\"."));
-            }
+            foreach (var text in element.Nodes().OfType<XText>().Where(text => text.Value.Trim().Length > 0 && name != "value")) problems.Add(Error(text, "Text is not allowed inside <" + name + ">: \"" + Shorten(text.Value.Trim()) + "\"."));
 
             switch (name)
             {
                 case "filter":
                     var type = element.Attribute("type");
-                    if (type != null && type.Value != "and" && type.Value != "or")
-                    {
-                        problems.Add(Error(type, "A filter's type must be \"and\" or \"or\"."));
-                    }
+                    if (type != null && type.Value != "and" && type.Value != "or") problems.Add(Error(type, "A filter's type must be \"and\" or \"or\"."));
 
                     break;
                 case "condition":
                     CheckCondition(element, tableColumns, problems);
                     break;
                 case "value":
-                    if (element.Value.Trim().Length == 0)
-                    {
-                        problems.Add(Error(element, "<value> is empty."));
-                    }
+                    if (element.Value.Trim().Length == 0) problems.Add(Error(element, "<value> is empty."));
 
                     break;
             }
 
-            foreach (var child in element.Elements())
-            {
-                Check(child, element, tableColumns, problems);
-            }
+            foreach (var child in element.Elements()) Check(child, element, tableColumns, problems);
         }
 
         private static void CheckCondition(XElement condition, ICollection<string> tableColumns, List<Problem> problems)
         {
             var column = condition.Attribute("attribute");
-            if (column == null || column.Value.Trim().Length == 0)
-            {
-                problems.Add(Error(condition, "A <condition> needs an attribute=\"...\" naming a column of the approval table."));
-            }
+            if (column == null || column.Value.Trim().Length == 0) problems.Add(Error(condition, "A <condition> needs an attribute=\"...\" naming a column of the approval table."));
             else if (tableColumns != null && !tableColumns.Contains(column.Value))
             {
                 var match = tableColumns.FirstOrDefault(name => string.Equals(name, column.Value, StringComparison.OrdinalIgnoreCase));
@@ -192,39 +174,21 @@ namespace ApprovalAdministrationTool.Services
             var hasValueAttribute = condition.Attribute("value") != null;
             var valueElements = condition.Elements().Count(element => element.Name.LocalName == "value");
 
-            if (hasValueAttribute && valueElements > 0)
-            {
-                problems.Add(Error(condition, "Use either value=\"...\" or <value> elements, not both."));
-            }
+            if (hasValueAttribute && valueElements > 0) problems.Add(Error(condition, "Use either value=\"...\" or <value> elements, not both."));
             else if (OperatorsWithoutValue.Contains(op))
             {
-                if (hasValueAttribute || valueElements > 0)
-                {
-                    problems.Add(Warning(operatorAttribute, "The operator \"" + op + "\" takes no value; the value is ignored."));
-                }
+                if (hasValueAttribute || valueElements > 0) problems.Add(Warning(operatorAttribute, "The operator \"" + op + "\" takes no value; the value is ignored."));
             }
             else if (OperatorsWithValueList.Contains(op))
             {
-                if (!hasValueAttribute && valueElements == 0)
-                {
-                    problems.Add(Error(operatorAttribute, "The operator \"" + op + "\" needs values: add <value>...</value> elements inside the condition."));
-                }
-                else if ((op == "between" || op == "not-between") && valueElements != 2)
-                {
-                    problems.Add(Error(operatorAttribute, "The operator \"" + op + "\" needs exactly two <value> elements."));
-                }
+                if (!hasValueAttribute && valueElements == 0) problems.Add(Error(operatorAttribute, "The operator \"" + op + "\" needs values: add <value>...</value> elements inside the condition."));
+                else if ((op == "between" || op == "not-between") && valueElements != 2) problems.Add(Error(operatorAttribute, "The operator \"" + op + "\" needs exactly two <value> elements."));
             }
             else if (OperatorsWithValue.Contains(op))
             {
-                if (!hasValueAttribute && valueElements == 0)
-                {
-                    problems.Add(Error(operatorAttribute, "The operator \"" + op + "\" needs a value=\"...\"."));
-                }
+                if (!hasValueAttribute && valueElements == 0) problems.Add(Error(operatorAttribute, "The operator \"" + op + "\" needs a value=\"...\"."));
             }
-            else
-            {
-                problems.Add(Warning(operatorAttribute, "\"" + op + "\" is not a FetchXML operator this tool knows; Dataverse will reject it if it is not valid."));
-            }
+            else problems.Add(Warning(operatorAttribute, "\"" + op + "\" is not a FetchXML operator this tool knows; Dataverse will reject it if it is not valid."));
         }
 
         private static Problem Error(XObject node, string message)
@@ -245,9 +209,6 @@ namespace ApprovalAdministrationTool.Services
             return end > 0 ? message.Substring(0, end + 1) : message;
         }
 
-        private static string Shorten(string text)
-        {
-            return text.Length > 30 ? text.Substring(0, 30) + "…" : text;
-        }
+        private static string Shorten(string text) => text.Length > 30 ? text.Substring(0, 30) + "…" : text;
     }
 }

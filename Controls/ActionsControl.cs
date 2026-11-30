@@ -16,7 +16,7 @@ namespace ApprovalAdministrationTool.Controls
         private const float LargestFontSize = 12F;
         private const float SmallestFontSize = 6F;
 
-        // Remind (a Teams chat to the approver) is added here rather than in the designer file.
+        // Remind (an email to the approver) is added here rather than in the designer file.
         private readonly FluentButton RemindButton = new FluentButton { Name = "RemindButton", Text = "Remind", Enabled = false, TabIndex = 4 };
 
         // Action: shown instead of Approve and Reject when a chosen approval has custom responses (they mean nothing there).
@@ -71,10 +71,7 @@ namespace ApprovalAdministrationTool.Controls
             get => customResponses;
             set
             {
-                if (customResponses == value)
-                {
-                    return;
-                }
+                if (customResponses == value) return;
 
                 customResponses = value;
                 ApproveButton.Visible = !value;
@@ -128,16 +125,10 @@ namespace ApprovalAdministrationTool.Controls
 
         private void ApplyEnabled()
         {
-            foreach (Control button in flowLayoutActionH.Controls)
-            {
-                button.Enabled = ActionsEnabled;
-            }
+            foreach (Control button in flowLayoutActionH.Controls) button.Enabled = ActionsEnabled;
         }
 
-        private void FlowLayoutActionH_Resize(object sender, EventArgs e)
-        {
-            AdjustButtonWidths();
-        }
+        private void FlowLayoutActionH_Resize(object sender, EventArgs e) => AdjustButtonWidths();
 
         /// <summary>Shrinks the text when the panel is narrow, so that the longest label is not cut off.</summary>
         private void FitFont(int buttonWidth)
@@ -148,10 +139,7 @@ namespace ApprovalAdministrationTool.Controls
             {
                 using (var font = new Font(ApproveButton.Font.FontFamily, size, ApproveButton.Font.Style))
                 {
-                    if (buttons.All(button => TextRenderer.MeasureText(button.Text, font).Width <= buttonWidth))
-                    {
-                        break;
-                    }
+                    if (buttons.All(button => TextRenderer.MeasureText(button.Text, font).Width <= buttonWidth)) break;
                 }
 
                 size--;

@@ -51,7 +51,8 @@
     <PackageReference Include="Microsoft.Web.Xdt" Version="3.1.0" />
     <PackageReference Include="Markdig" Version="0.41.2" />
     <!-- Sign-in to the Teams Approvals API (approvals.teams.microsoft.com) for Reassign. Not shipped with XrmToolBox,
-         so the post-build step copies it (and its dependency) into Plugins next to the tool. -->
+         so the post-build step copies it (and its dependency) into Plugins\ApprovalAdministrationTool\, where
+         ApprovalPlugin's AssemblyResolve handler loads it; the NuGet package (ApprovalAdministrationTool.nuspec) does the same. -->
     <PackageReference Include="Microsoft.Identity.Client" Version="4.61.3" />
   </ItemGroup>
   <ItemGroup>
@@ -153,10 +154,9 @@
     <Compile Include="Services\ApprovalSteps.cs" />
     <Compile Include="Services\ProfilePhotos.cs" />
     <Compile Include="Services\ReminderService.cs" />
+    <Compile Include="Services\Xrm.cs" />
     <Compile Include="Controls\ApprovalFlowHtml.cs" />
-    <Compile Include="Controls\FluentButton.cs">
-      <SubType>Component</SubType>
-    </Compile>
+    <Compile Include="Controls\FluentButton.cs" />
     <Compile Include="Services\TeamsApprovalsAuth.cs" />
     <Compile Include="Controls\DataGridControl.Selection.cs">
       <DependentUpon>DataGridControl.cs</DependentUpon>
@@ -166,6 +166,9 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Controls\ReassignDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Controls\ReminderDialog.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Controls\ClientIdDialog.cs">
@@ -199,8 +202,10 @@
       IF EXIST "$(TargetDir)Plugins\manifest.json" DEL /Q "$(TargetDir)Plugins\manifest.json"
       xcopy "$(TargetPath)" "$(TargetDir)Plugins\" /Y /Q
       xcopy "$(TargetDir)$(TargetName).pdb" "$(TargetDir)Plugins\" /Y /Q
-      xcopy "$(TargetDir)Microsoft.Identity.Client.dll" "$(TargetDir)Plugins\" /Y /Q
-      xcopy "$(TargetDir)Microsoft.IdentityModel.Abstractions.dll" "$(TargetDir)Plugins\" /Y /Q
+      IF EXIST "$(TargetDir)Plugins\Microsoft.Identity.Client.dll" DEL /Q "$(TargetDir)Plugins\Microsoft.Identity.Client.dll" "$(TargetDir)Plugins\Microsoft.IdentityModel.Abstractions.dll"
+      xcopy "$(TargetDir)Microsoft.Identity.Client.dll" "$(TargetDir)Plugins\$(TargetName)\" /Y /Q /I
+      xcopy "$(TargetDir)Microsoft.IdentityModel.Abstractions.dll" "$(TargetDir)Plugins\$(TargetName)\" /Y /Q /I
+      xcopy "$(TargetDir)Markdig.dll" "$(TargetDir)Plugins\$(TargetName)\" /Y /Q /I
       copy /Y "$(TargetPath).config" "$(TargetDir)XrmToolBox.exe.config"
       )</PostBuildEvent>
   </PropertyGroup>

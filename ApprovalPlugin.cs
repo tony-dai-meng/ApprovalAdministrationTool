@@ -1,4 +1,7 @@
-﻿using System.ComponentModel.Composition;
+﻿using System;
+using System.ComponentModel.Composition;
+using System.IO;
+using System.Reflection;
 using XrmToolBox.Extensibility;
 using XrmToolBox.Extensibility.Interfaces;
 
@@ -21,12 +24,19 @@ namespace ApprovalAdministrationTool
         ExportMetadata("SecondaryFontColor", "Gray")]
     public class ApprovalPlugin : PluginBase
     {
-        // If the tool ever ships a third-party DLL that XrmToolBox does not already provide, either merge it into this
-        // assembly (e.g. ILMerge) or add an AppDomain.AssemblyResolve handler that returns null when it cannot find the
-        // file. Never throw from that handler: it is shared by the whole XrmToolBox process and every other tool.
-        public override IXrmToolBoxPluginControl GetControl()
+        // Third-party DLLs that XrmToolBox does not provide (MSAL, for the Teams Approvals sign-in) ship in
+        // Plugins\ApprovalAdministrationTool\, as the Tool Library asks, so they cannot clash with another tool's copies.
+        // The handler is shared by the whole XrmToolBox process: it must return null, never throw, when it has no match.
+        static ApprovalPlugin() => AppDomain.CurrentDomain.AssemblyResolve += (sender, e) =>
         {
-            return new ApprovalAdminControl();
-        }
+            try
+            {
+                var path = Path.Combine(Path.GetDirectoryName(typeof(ApprovalPlugin).Assembly.Location), nameof(ApprovalAdministrationTool), new AssemblyName(e.Name).Name + ".dll");
+                return File.Exists(path) ? Assembly.LoadFrom(path) : null;
+            }
+            catch { return null; }
+        };
+
+        public override IXrmToolBoxPluginControl GetControl() => new ApprovalAdminControl();
     }
 }

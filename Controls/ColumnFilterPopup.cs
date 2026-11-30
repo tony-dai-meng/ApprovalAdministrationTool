@@ -74,19 +74,14 @@ namespace ApprovalAdministrationTool.Controls
             FillList();
         }
 
-        /// <summary>
-        /// Raised when OK is pressed, with the ticked values, or null when every value is ticked (meaning no filter).
-        /// </summary>
+        /// <summary>Raised when OK is pressed, with the ticked values, or null when every value is ticked (meaning no filter).</summary>
         public event EventHandler<IReadOnlyCollection<string>> Applied;
 
         /// <summary>Raised when Clear filter is pressed.</summary>
         public event EventHandler Cleared;
 
         /// <summary>Puts the cursor in the search box.</summary>
-        public void FocusSearch()
-        {
-            search.Focus();
-        }
+        public void FocusSearch() => search.Focus();
 
         private void FillList()
         {
@@ -100,10 +95,7 @@ namespace ApprovalAdministrationTool.Controls
                 || (value == BlankValue ? BlanksText : value).IndexOf(text, StringComparison.CurrentCultureIgnoreCase) >= 0));
 
             list.Items.Add(SelectAllText);
-            foreach (var value in listed)
-            {
-                list.Items.Add(value == BlankValue ? BlanksText : value, ticked.Contains(value));
-            }
+            foreach (var value in listed) list.Items.Add(value == BlankValue ? BlanksText : value, ticked.Contains(value));
 
             list.EndUpdate();
             updating = false;
@@ -112,10 +104,7 @@ namespace ApprovalAdministrationTool.Controls
 
         private void List_ItemCheck(object sender, ItemCheckEventArgs e)
         {
-            if (updating)
-            {
-                return;
-            }
+            if (updating) return;
 
             if (e.Index == 0 && e.CurrentValue == CheckState.Indeterminate)
             {
@@ -133,32 +122,20 @@ namespace ApprovalAdministrationTool.Controls
                     list.SetItemChecked(i + 1, isTicked);
                 }
             }
-            else
-            {
-                SetTicked(listed[e.Index - 1], isTicked);
-            }
+            else SetTicked(listed[e.Index - 1], isTicked);
 
             updating = false;
             if (e.Index != 0)
             {
                 BeginInvoke(new Action(UpdateSelectAll)); // after the clicked item has taken its new state
             }
-            else
-            {
-                okButton.Enabled = ticked.Count > 0;
-            }
+            else okButton.Enabled = ticked.Count > 0;
         }
 
         private void SetTicked(string value, bool isTicked)
         {
-            if (isTicked)
-            {
-                ticked.Add(value);
-            }
-            else
-            {
-                ticked.Remove(value);
-            }
+            if (isTicked) ticked.Add(value);
+            else ticked.Remove(value);
         }
 
         /// <summary>Shows "(Select all)" as ticked, unticked or partly ticked, and enables OK only when something is ticked.</summary>

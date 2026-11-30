@@ -73,10 +73,7 @@ namespace ApprovalAdministrationTool.Services
 
         private readonly IOrganizationService service;
 
-        public ApprovalFlowService(IOrganizationService service)
-        {
-            this.service = service ?? throw new ArgumentNullException(nameof(service));
-        }
+        public ApprovalFlowService(IOrganizationService service) => this.service = service ?? throw new ArgumentNullException(nameof(service));
 
         public ApprovalFlow Load(Guid approvalId)
         {
@@ -115,10 +112,7 @@ namespace ApprovalAdministrationTool.Services
                 foreach (var request in group.OrderBy(r => r.GetAttributeValue<DateTime?>("createdon")))
                 {
                     var owner = request.GetAttributeValue<EntityReference>("ownerid");
-                    if (owner == null || step.People.Any(p => p.User.Id == owner.Id))
-                    {
-                        continue;
-                    }
+                    if (owner == null || step.People.Any(p => p.User.Id == owner.Id)) continue;
 
                     step.People.Add(Person(owner, request, users));
                 }
@@ -141,16 +135,10 @@ namespace ApprovalAdministrationTool.Services
                 foreach (var person in step.People)
                 {
                     var response = stepResponses.FirstOrDefault(r => r.GetAttributeValue<EntityReference>("ownerid")?.Id == person.User.Id);
-                    if (response != null)
-                    {
-                        stepResponses.Remove(response);
-                    }
+                    if (response != null) stepResponses.Remove(response);
 
                     // A response given on someone's behalf is owned by whoever sent it: with one person left, it is theirs.
-                    if (response == null && step.People.Count == 1 && stepResponses.Count == 1)
-                    {
-                        response = stepResponses[0];
-                    }
+                    if (response == null && step.People.Count == 1 && stepResponses.Count == 1) response = stepResponses[0];
 
                     if (response != null)
                     {
@@ -160,14 +148,8 @@ namespace ApprovalAdministrationTool.Services
                             : string.Equals(value, "Reject", StringComparison.OrdinalIgnoreCase) ? FlowState.Rejected
                             : FlowState.Responded;
                     }
-                    else if (flow.CurrentStep == null || step.Number < flow.CurrentStep)
-                    {
-                        person.State = FlowState.NoResponse;
-                    }
-                    else
-                    {
-                        person.State = step.Number == flow.CurrentStep ? FlowState.Waiting : FlowState.NotStarted;
-                    }
+                    else if (flow.CurrentStep == null || step.Number < flow.CurrentStep) person.State = FlowState.NoResponse;
+                    else person.State = step.Number == flow.CurrentStep ? FlowState.Waiting : FlowState.NotStarted;
                 }
             }
         }
@@ -199,10 +181,7 @@ namespace ApprovalAdministrationTool.Services
                 .Distinct()
                 .Cast<object>()
                 .ToArray();
-            if (ids.Length == 0)
-            {
-                return new Dictionary<Guid, Entity>();
-            }
+            if (ids.Length == 0) return new Dictionary<Guid, Entity>();
 
             var query = new QueryExpression("systemuser") { ColumnSet = new ColumnSet("fullname", "title", "jobtitle", "azureactivedirectoryobjectid", "entityimage") };
             query.Criteria.AddCondition("systemuserid", ConditionOperator.In, ids);
