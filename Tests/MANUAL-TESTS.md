@@ -53,3 +53,12 @@ Notes:
 ## 6. Borrowed rows
 
 - Nothing to do. If an action is ever cut off partway, the next connection will offer to give the rows back.
+
+## 7. Checked first, then journalled
+
+- Tick two approvals. In Teams, answer one of them yourself, then click Approve in the tool. Expect "Nothing has been
+  approved yet. 1 of 2 can't be:" with the reason, and the choice to go ahead with the other one. Choose No: nothing changes.
+- Tick a few and approve them. While it is working, close XrmToolBox. Reopen it and connect to the same environment.
+  Expect a list showing what was approved, what was under way and what was not started, and an offer to try the rest.
+  Choose Yes: anything that went through after all is reported as no longer waiting, not approved twice.
+- Settings\ApprovalAdministrationTool.xml shows the batch under `<Batches>` while it runs, and it is gone when the batch finishes.

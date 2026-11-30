@@ -25,6 +25,7 @@ namespace ApprovalAdministrationTool
         private AdminAccess adminAccess;   // who is connected and whether they are a System Administrator (per connection)
         private string accessProblem;      // why the role check could not be done, if it failed
         private bool leftoversOffered;     // rows left with the admin are offered back once per connection
+        private bool unfinishedOffered;    // and a batch cut short is offered to finish, once per connection
         private readonly object settingsLock = new object(); // settings are saved from worker threads too (borrowed rows)
         private int flowVersion;           // which preview a flow chart being loaded belongs to
         private ProfilePhotos profilePhotos = new ProfilePhotos(); // per connection
@@ -191,13 +192,14 @@ namespace ApprovalAdministrationTool
         /// Rows an earlier action assigned to the admin in this environment and never gave back (XrmToolBox closed
         /// mid-action): offered back once per connection, after the approvals load.
         /// </summary>
-        private void OfferLeftovers()
+        /// <returns>True if it started giving rows back (it reloads the approvals when done).</returns>
+        private bool OfferLeftovers()
         {
-            if (leftoversOffered || settings?.BorrowedRows == null || Service == null) return;
+            if (leftoversOffered || settings?.BorrowedRows == null || Service == null) return false;
             List<BorrowedRow> leftovers;
             lock (settingsLock) leftovers = settings.BorrowedRows.Where(row => string.Equals(row.OrganizationUrl, ConnectionDetail?.WebApplicationUrl, StringComparison.OrdinalIgnoreCase)).ToList();
             leftoversOffered = true;
-            if (leftovers.Count == 0) return;
+            if (leftovers.Count == 0) return false;
 
             const string caption = "Give back borrowed rows";
             var list = string.Join("\n", leftovers.Take(10).Select(row => "• " + (row.Title ?? row.RowId.ToString())
@@ -206,7 +208,7 @@ namespace ApprovalAdministrationTool
                 + (leftovers.Count > 10 ? "\n• and " + (leftovers.Count - 10) + " more" : string.Empty);
             if (MessageBox.Show("An earlier action did not finish (XrmToolBox may have closed in the middle), so " + (leftovers.Count == 1 ? "this row was" : "these rows were")
                 + " left assigned to you:\n\n" + list + "\n\nGive them back to their owners now? Rows someone else has taken since are left as they are.",
-                caption, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                caption, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return false;
 
             WorkAsync(new WorkAsyncInfo
             {
@@ -242,6 +244,7 @@ namespace ApprovalAdministrationTool
                     ExecuteMethod(LoadApprovals);
                 },
             });
+            return true;
         }
 
         // ---------------------------------------------------------------- actions
@@ -331,10 +334,10 @@ namespace ApprovalAdministrationTool
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 var (newApprover, comments) = (dialog.NewApprover, dialog.Comments);
-                Run("Reassign", "Reassigning", "reassigned to " + newApprover.Name, targets.Environment,
-                    dialog.SelectedRequests.Where(request => request.Approver.Id != newApprover.Id).ToList(), // those already in the steps are refused with the reason
-                    request => request.ApprovalTitle + " (" + request.Approver.Name + ")",
-                    (actions, request, signedInUser, token) => actions.Reassign(request, newApprover, signedInUser, comments, targets.Environment, token));
+                var batch = NewBatch(ApprovalAction.Reassign, comments);
+                (batch.NewApproverId, batch.NewApproverName, batch.NewApproverEmail) = (newApprover.Id, newApprover.Name, newApprover.Email);
+                Run(batch, targets.Environment, Add(batch, dialog.SelectedRequests.Where(request => request.Approver.Id != newApprover.Id), // those already in the steps are refused with the reason
+                    request => request.ApprovalTitle + " (" + request.Approver.Name + ")"));
             }
         }
 
@@ -380,11 +383,9 @@ namespace ApprovalAdministrationTool
                 var comments = dialog.Comments;
                 var chosen = dialog.Selected<PendingRequest>();
                 var answers = chosen.ToDictionary(request => request, request => act || request.IsCustom ? dialog.Response(request) : name);
-                var custom = act || chosen.Any(request => request.IsCustom);
-                Run(act ? "Action" : name, custom ? "Responding" : action == ApprovalAction.Approve ? "Approving" : "Rejecting",
-                    custom ? "answered" : action == ApprovalAction.Approve ? "approved" : "rejected", targets.Environment, chosen,
-                    request => request.ApprovalTitle + " (" + request.Approver.Name + (act || request.IsCustom ? ": " + answers[request] : string.Empty) + ")",
-                    (actions, request, signedInUser, token) => actions.Respond(request, answers[request], signedInUser, comments, targets.Environment, token));
+                var batch = NewBatch(action, comments);
+                Run(batch, targets.Environment, Add(batch, chosen,
+                    request => request.ApprovalTitle + " (" + request.Approver.Name + (act || request.IsCustom ? ": " + answers[request] : string.Empty) + ")", request => answers[request]));
             }
         }
 
@@ -415,14 +416,9 @@ namespace ApprovalAdministrationTool
                     SaveSettings();
                 }
 
-                Run("Remind", "Reminding", "reminded", targets.Environment, dialog.Selected<PendingRequest>(), request => request.ApprovalTitle + " (" + request.Approver.Name + ")", (actions, request, signedInUser, token) =>
-                {
-                    if (request.Approver.Id == signedInUser.Id) throw new InvalidOperationException("That approver is you, so there is no one to remind.");
-                    if (!actions.GetEntraObjectIds(new[] { request.Approver.Id }).TryGetValue(request.Approver.Id, out var approver))
-                        throw new InvalidOperationException((request.Approver.Name ?? "The approver") + " has no Microsoft Entra ID account, so cannot be emailed.");
-                    new ReminderService(token).Send(approver, Fill(request, subject, false), Fill(request, message, true));
-                    return null;
-                }, ReminderService.GraphResource);
+                var batch = NewBatch(ApprovalAction.Remind, null);
+                (batch.Subject, batch.Message, batch.Sender) = (subject, message, sender);
+                Run(batch, targets.Environment, Add(batch, dialog.Selected<PendingRequest>(), request => request.ApprovalTitle + " (" + request.Approver.Name + ")"));
             }
         }
 
@@ -440,9 +436,8 @@ namespace ApprovalAdministrationTool
                 "Approvals to cancel", approvals.Select(approval => new RespondDialog.Item(approval, approval.Title, true)), Skipped(ids, approvals.Select(a => a.ApprovalId), " (already finished)")))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                var comments = dialog.Comments;
-                Run("Cancel approval", "Cancelling", "cancelled", targets.Environment, dialog.Selected<OpenApproval>(), approval => approval.Title,
-                    (actions, approval, signedInUser, token) => actions.Cancel(approval, signedInUser, comments, targets.Environment, token));
+                var batch = NewBatch(ApprovalAction.Cancel, dialog.Comments);
+                Run(batch, targets.Environment, Add(batch, dialog.Selected<OpenApproval>(), approval => approval.Title));
             }
         }
 
@@ -499,40 +494,111 @@ namespace ApprovalAdministrationTool
         private static bool IsAppRegistrationError(MsalServiceException ex) => ex.ErrorCode == "unauthorized_client" || ex.ErrorCode == "invalid_client"
             || new[] { "AADSTS700016", "AADSTS50011", "AADSTS7000218", "AADSTS90002", "AADSTS65002", "AADSTS650057", "AADSTS53003", "AADSTS500113" }.Any(ex.Message.Contains);
 
+        // ---------------------------------------------------------------- running a batch: check all, then do, journalled
+
+        private ActionBatch NewBatch(ApprovalAction action, string comments) => new ActionBatch { Action = action, Comments = comments, OrganizationUrl = ConnectionDetail?.WebApplicationUrl };
+
+        /// <summary>Adds an item to the batch for each target (an approver's request, or the approval for Cancel); the targets, in the same order.</summary>
+        private static List<object> Add<T>(ActionBatch batch, IEnumerable<T> targets, Func<T, string> describe, Func<T, string> response = null)
+        {
+            var list = new List<object>();
+            foreach (var target in targets)
+            {
+                object value = target;
+                batch.Items.Add(new BatchItem
+                {
+                    ApprovalId = value is OpenApproval approval ? approval.ApprovalId : ((PendingRequest)value).ApprovalId,
+                    RequestId = (value as PendingRequest)?.RequestId ?? Guid.Empty,
+                    Title = describe(target),
+                    Response = response?.Invoke(target),
+                });
+                list.Add(value);
+            }
+
+            return list;
+        }
+
+        /// <summary>The batch's window title and the words for doing it ("Approving") and having done it ("approved").</summary>
+        internal static (string Caption, string Doing, string Done) Words(ActionBatch batch)
+        {
+            switch (batch.Action)
+            {
+                case ApprovalAction.Reassign: return ("Reassign", "Reassigning", "reassigned to " + batch.NewApproverName);
+                case ApprovalAction.Cancel: return ("Cancel approval", "Cancelling", "cancelled");
+                case ApprovalAction.Remind: return ("Remind", "Reminding", "reminded");
+            }
+
+            var approve = batch.Action == ApprovalAction.Approve;
+            var custom = batch.Action == ApprovalAction.Respond || batch.Items.Any(item => item.Response != null && item.Response != batch.Action.ToString());
+            return (batch.Action == ApprovalAction.Respond ? "Action" : batch.Action.ToString(), custom ? "Responding" : approve ? "Approving" : "Rejecting", custom ? "answered" : approve ? "approved" : "rejected");
+        }
+
+        /// <summary>Why the target cannot be acted on now, or null. Changes nothing.</summary>
+        private static string Check(ApprovalActionService actions, ActionBatch batch, BatchItem item, object target, UserOption signedInUser)
+        {
+            if (target is OpenApproval approval) return actions.Precheck(approval);
+            var request = (PendingRequest)target;
+            if (batch.Action != ApprovalAction.Remind)
+                return actions.Precheck(request, signedInUser, item.Response, batch.Action == ApprovalAction.Reassign ? NewApprover(batch) : null);
+            if (request.Approver.Id == signedInUser.Id) return "That approver is you, so there is no one to remind.";
+            if (!actions.GetEntraObjectIds(new[] { request.Approver.Id }).ContainsKey(request.Approver.Id)) return (request.Approver.Name ?? "The approver") + " has no Microsoft Entra ID account, so cannot be emailed.";
+            return actions.Precheck(request, signedInUser);
+        }
+
+        /// <summary>Acts on the target as the signed-in user; returns a warning or null, throws if it was not done.</summary>
+        private static string Act(ApprovalActionService actions, ActionBatch batch, BatchItem item, object target, UserOption signedInUser, string token, EnvironmentInfo environment)
+        {
+            switch (batch.Action)
+            {
+                case ApprovalAction.Cancel: return actions.Cancel((OpenApproval)target, signedInUser, batch.Comments, environment, token);
+                case ApprovalAction.Reassign: return actions.Reassign((PendingRequest)target, NewApprover(batch), signedInUser, batch.Comments, environment, token);
+                case ApprovalAction.Remind:
+                    var request = (PendingRequest)target;
+                    if (!actions.GetEntraObjectIds(new[] { request.Approver.Id }).TryGetValue(request.Approver.Id, out var approver))
+                        throw new InvalidOperationException((request.Approver.Name ?? "The approver") + " has no Microsoft Entra ID account, so cannot be emailed.");
+                    var link = ReminderService.ReceivedApprovalsLink(environment.EnvironmentId);
+                    string Fill(string template, bool html) => ReminderService.Fill(template, request.Approver.Name, request.ApprovalTitle, batch.Sender, link, html);
+                    new ReminderService(token).Send(approver, Fill(batch.Subject, false), Fill(batch.Message, true));
+                    return null;
+                default: return actions.Respond((PendingRequest)target, item.Response, signedInUser, batch.Comments, environment, token);
+            }
+        }
+
+        private static UserOption NewApprover(ActionBatch batch) => new UserOption { Id = batch.NewApproverId, Name = batch.NewApproverName, Email = batch.NewApproverEmail };
+
         /// <summary>
-        /// Signs in, runs <paramref name="act"/> on each target as the signed-in user (it returns a warning or null), shows
-        /// a summary titled <paramref name="caption"/> ("3 of 4 <paramref name="done"/>") and reloads.
+        /// Signs in, then checks every target without changing anything. If any cannot be done, nothing has been done yet:
+        /// the reasons are shown, with the choice to go ahead with the others. Then does them (see <see cref="Execute"/>).
+        /// <paramref name="refused"/>: ones already found unable to be done, shown with the others.
         /// </summary>
-        private async void Run<T>(string caption, string doing, string done, EnvironmentInfo environment, List<T> targets, Func<T, string> describe,
-            Func<ApprovalActionService, T, UserOption, string, string> act, string resource = null)
+        private async void Run(ActionBatch batch, EnvironmentInfo environment, List<object> targets, List<string> refused = null)
         {
             settings = settings ?? new Settings();
-            var journal = new SettingsJournal(this, ConnectionDetail?.WebApplicationUrl);
-            var signIn = await GetTeamsApprovalsTokenAsync(environment.TenantId, caption, resource);
+            var (caption, _, done) = Words(batch);
+            if (targets.Count == 0)
+            {
+                if (refused?.Count > 0) GoAheadWithRest(caption, done, refused, 0);
+                return;
+            }
+
+            var signIn = await GetTeamsApprovalsTokenAsync(environment.TenantId, caption, batch.Action == ApprovalAction.Remind ? ReminderService.GraphResource : null);
             if (signIn == null) return;
             WorkAsync(new WorkAsyncInfo
             {
-                Message = doing + "...",
+                Message = "Checking the approvals...",
                 Work = (worker, args) =>
                 {
-                    var actions = new ApprovalActionService(Service) { Journal = journal };
+                    var actions = new ApprovalActionService(Service);
                     var signedInUser = actions.FindUser(signIn.Account.Username) ?? throw new InvalidOperationException(
                         "You signed in to Teams Approvals as " + signIn.Account.Username + ", but no user in this environment has that sign-in name or email.");
-                    var (failures, warnings) = (new List<string>(), new List<string>());
+                    var problems = new string[targets.Count];
                     for (var i = 0; i < targets.Count; i++)
                     {
-                        worker.ReportProgress(100 * i / targets.Count, doing + " " + (i + 1) + " of " + targets.Count + ": " + describe(targets[i]));
-                        try
-                        {
-                            if (act(actions, targets[i], signedInUser, signIn.AccessToken) is string warning) warnings.Add(describe(targets[i]) + ": " + warning);
-                        }
-                        catch (Exception ex)
-                        {
-                            failures.Add(describe(targets[i]) + ": " + ex.Message);
-                        }
+                        worker.ReportProgress(100 * i / targets.Count, "Checking " + (i + 1) + " of " + targets.Count + ": " + batch.Items[i].Title);
+                        problems[i] = Check(actions, batch, batch.Items[i], targets[i], signedInUser);
                     }
 
-                    args.Result = Tuple.Create(failures, warnings);
+                    args.Result = Tuple.Create(signedInUser, problems);
                 },
                 ProgressChanged = args => SetWorkingMessage(args.UserState as string),
                 PostWorkCallBack = args =>
@@ -543,12 +609,204 @@ namespace ApprovalAdministrationTool
                         return;
                     }
 
-                    var (failures, warnings) = (Tuple<List<string>, List<string>>)args.Result;
-                    MessageBox.Show((targets.Count - failures.Count) + " of " + targets.Count + " " + done + "."
-                        + (failures.Count > 0 ? "\n\nNot " + done + ":\n" + string.Join("\n\n", failures) : string.Empty)
-                        + (warnings.Count > 0 ? "\n\nWarnings:\n" + string.Join("\n\n", warnings) : string.Empty),
-                        caption, MessageBoxButtons.OK, failures.Count == 0 && warnings.Count == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                    var (signedInUser, problems) = (Tuple<UserOption, string[]>)args.Result;
+                    var cannot = (refused ?? new List<string>()).Concat(problems.Select((problem, i) => problem == null ? null : batch.Items[i].Title + ": " + problem).Where(line => line != null)).ToList();
+                    var go = Enumerable.Range(0, targets.Count).Where(i => problems[i] == null).ToList();
+                    if (cannot.Count > 0 && !GoAheadWithRest(caption, done, cannot, go.Count))
+                    {
+                        ExecuteMethod(LoadApprovals); // the grid is behind what the check found
+                        return;
+                    }
+
+                    batch.Items = go.Select(i => batch.Items[i]).ToList();
+                    Execute(batch, environment, go.Select(i => targets[i]).ToList(), signIn, signedInUser);
+                },
+            });
+        }
+
+        /// <summary>Shows why some cannot be done (nothing has been yet) and asks whether to do the others. False if not, or none can.</summary>
+        private bool GoAheadWithRest(string caption, string done, List<string> cannot, int can)
+        {
+            var text = Refusal(done, cannot, can);
+            if (can == 0)
+            {
+                MessageBox.Show(text, caption, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+
+            return MessageBox.Show(text, caption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        }
+
+        internal static string Refusal(string done, List<string> cannot, int can) => "Nothing has been " + done + " yet. "
+            + (can == 0 ? (cannot.Count == 1 ? "It can't be:" : "None of them can be:") : cannot.Count + " of " + (cannot.Count + can) + " can't be:")
+            + "\n\n" + string.Join("\n\n", cannot)
+            + (can == 0 ? string.Empty : "\n\nGo ahead with the other " + (can == 1 ? "one" : can.ToString()) + "?");
+
+        /// <summary>Changes the batch journal (<see cref="Settings.Batches"/>) and saves it at once.</summary>
+        private void Record(Action change)
+        {
+            lock (settingsLock)
+            {
+                change();
+                SettingsManager.Instance.Save(GetType(), settings);
+            }
+        }
+
+        /// <summary>
+        /// Does the batch as the signed-in user. It is written to the journal first and each item as it starts and ends,
+        /// so one cut short can be finished later (see <see cref="OfferUnfinished"/>); each is also written to the
+        /// XrmToolBox log. Shows a summary ("3 of 4 approved"), offers to try the failed ones again (checked again first)
+        /// and reloads.
+        /// </summary>
+        private void Execute(ActionBatch batch, EnvironmentInfo environment, List<object> targets, AuthenticationResult signIn, UserOption signedInUser)
+        {
+            var (caption, doing, done) = Words(batch);
+            var borrowed = new SettingsJournal(this, batch.OrganizationUrl);
+            batch.StartedOn = DateTime.UtcNow;
+            Record(() => settings.Batches.Add(batch));
+            WorkAsync(new WorkAsyncInfo
+            {
+                Message = doing + "...",
+                Work = (worker, args) =>
+                {
+                    var actions = new ApprovalActionService(Service) { Journal = borrowed };
+                    for (var i = 0; i < targets.Count; i++)
+                    {
+                        var item = batch.Items[i];
+                        worker.ReportProgress(100 * i / targets.Count, doing + " " + (i + 1) + " of " + targets.Count + ": " + item.Title);
+                        Record(() => item.State = BatchItemState.Started);
+                        try
+                        {
+                            var warning = Act(actions, batch, item, targets[i], signedInUser, signIn.AccessToken, environment);
+                            Record(() => { item.State = BatchItemState.Done; item.Result = warning; });
+                        }
+                        catch (Exception ex)
+                        {
+                            Record(() => { item.State = BatchItemState.Failed; item.Result = ex.Message; });
+                        }
+
+                        LogInfo("{0}: {1}: {2}{3}", caption, item.Title, item.State == BatchItemState.Done ? done : "not " + done, item.Result == null ? string.Empty : " (" + item.Result + ")");
+                    }
+
+                    Record(() => settings.Batches.Remove(batch));
+                },
+                ProgressChanged = args => SetWorkingMessage(args.UserState as string),
+                PostWorkCallBack = args =>
+                {
+                    if (args.Error != null)
+                    {
+                        ShowErrorDialog(args.Error, caption); // the journal keeps the batch: offered again when the tool next connects
+                        return;
+                    }
+
+                    var failed = Enumerable.Range(0, targets.Count).Where(i => batch.Items[i].State == BatchItemState.Failed).ToList();
+                    var warnings = batch.Items.Where(item => item.State == BatchItemState.Done && item.Result != null).Select(item => item.Title + ": " + item.Result).ToList();
+                    var text = (targets.Count - failed.Count) + " of " + targets.Count + " " + done + "."
+                        + (failed.Count > 0 ? "\n\nNot " + done + ":\n" + string.Join("\n\n", failed.Select(i => batch.Items[i].Title + ": " + batch.Items[i].Result)) : string.Empty)
+                        + (warnings.Count > 0 ? "\n\nWarnings:\n" + string.Join("\n\n", warnings) : string.Empty);
+                    var icon = failed.Count == 0 && warnings.Count == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning;
+                    if (failed.Count == 0) MessageBox.Show(text, caption, MessageBoxButtons.OK, icon);
+                    else if (MessageBox.Show(text + "\n\nTry the " + (failed.Count == 1 ? "one" : failed.Count.ToString()) + " not " + done + " again? " + (failed.Count == 1 ? "It is" : "Each is") + " checked again first.",
+                        caption, MessageBoxButtons.YesNo, icon) == DialogResult.Yes)
+                    {
+                        Run(Retry(batch, failed.Select(i => batch.Items[i])), environment, failed.Select(i => targets[i]).ToList());
+                        return; // it reloads when done
+                    }
+
                     ExecuteMethod(LoadApprovals);
+                },
+            });
+        }
+
+        /// <summary>A fresh batch doing the same action to the given items again.</summary>
+        internal static ActionBatch Retry(ActionBatch batch, IEnumerable<BatchItem> items) => new ActionBatch
+        {
+            OrganizationUrl = batch.OrganizationUrl,
+            Action = batch.Action,
+            Comments = batch.Comments,
+            NewApproverId = batch.NewApproverId,
+            NewApproverName = batch.NewApproverName,
+            NewApproverEmail = batch.NewApproverEmail,
+            Subject = batch.Subject,
+            Message = batch.Message,
+            Sender = batch.Sender,
+            Items = items.Select(item => new BatchItem { ApprovalId = item.ApprovalId, RequestId = item.RequestId, Title = item.Title, Response = item.Response }).ToList(),
+        };
+
+        /// <summary>
+        /// A batch an earlier action never finished in this environment (XrmToolBox closed in the middle): shows what was
+        /// done and offers to try the rest again, each checked first. Once per connection, after the approvals load.
+        /// </summary>
+        private void OfferUnfinished()
+        {
+            if (unfinishedOffered || settings?.Batches == null || Service == null) return;
+            unfinishedOffered = true;
+            ActionBatch batch;
+            lock (settingsLock) batch = settings.Batches.FirstOrDefault(saved => string.Equals(saved.OrganizationUrl, ConnectionDetail?.WebApplicationUrl, StringComparison.OrdinalIgnoreCase));
+            if (batch == null) return;
+
+            var rest = Unfinished(batch);
+            var answer = MessageBox.Show(UnfinishedText(batch, rest.Count), Words(batch).Caption, rest.Count == 0 ? MessageBoxButtons.OK : MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (answer == DialogResult.Cancel) return; // asked again next time
+            Record(() => settings.Batches.Remove(batch));
+            if (answer == DialogResult.Yes) ExecuteMethod(RetryUnfinished, Retry(batch, rest));
+        }
+
+        /// <summary>The items of a batch cut short still to do: not done, and (for a reminder) not perhaps sent already.</summary>
+        internal static List<BatchItem> Unfinished(ActionBatch batch) =>
+            batch.Items.Where(item => item.State != BatchItemState.Done && !(item.State == BatchItemState.Started && batch.Action == ApprovalAction.Remind)).ToList();
+
+        internal static string UnfinishedText(ActionBatch batch, int rest)
+        {
+            var (caption, _, done) = Words(batch);
+            string Line(BatchItem item)
+            {
+                switch (item.State)
+                {
+                    case BatchItemState.Done: return "✓ " + item.Title + ": " + done;
+                    case BatchItemState.Failed: return "✗ " + item.Title + ": failed (" + item.Result + ")";
+                    case BatchItemState.Started: return "? " + item.Title + ": under way when it stopped" + (batch.Action == ApprovalAction.Remind ? ", so it may have been sent and is not sent again" : ", so it may have gone through");
+                    default: return "• " + item.Title + ": not started";
+                }
+            }
+
+            return "An action did not finish (XrmToolBox may have closed in the middle): " + caption + " on " + batch.Items.Count + (batch.Items.Count == 1 ? " approval" : " approvals")
+                + ", started " + batch.StartedOn.ToLocalTime().ToString("g") + ".\n\n" + string.Join("\n", batch.Items.Take(15).Select(Line))
+                + (batch.Items.Count > 15 ? "\n• and " + (batch.Items.Count - 15) + " more" : string.Empty)
+                + (rest == 0 ? "\n\nThere is nothing left in it to try again."
+                    : "\n\nTry the " + (rest == 1 ? "one" : rest.ToString()) + " not done again? Each is checked first, so one that went through after all is not done twice.\n\nNo forgets it; Cancel asks again next time.");
+        }
+
+        /// <summary>Looks up what a batch cut short still applies to and runs it (named so XrmToolBox can run it after connecting).</summary>
+        private void RetryUnfinished(ActionBatch batch)
+        {
+            var cancel = batch.Action == ApprovalAction.Cancel;
+            Guid Key(BatchItem item) => cancel ? item.ApprovalId : item.RequestId;
+            WorkAsync(new WorkAsyncInfo
+            {
+                Message = "Finding the approvals...",
+                Work = (worker, args) =>
+                {
+                    var actions = new ApprovalActionService(Service);
+                    var ids = batch.Items.Select(item => item.ApprovalId).Distinct().ToList();
+                    args.Result = Tuple.Create(actions.GetEnvironment(), cancel
+                        ? actions.GetOpenApprovals(ids).ToDictionary(approval => approval.ApprovalId, approval => (object)approval)
+                        : actions.GetPendingRequests(ids).ToDictionary(request => request.RequestId, request => (object)request));
+                },
+                PostWorkCallBack = args =>
+                {
+                    if (args.Error != null)
+                    {
+                        ShowErrorDialog(args.Error, Words(batch).Caption);
+                        return;
+                    }
+
+                    var (environment, found) = (Tuple<EnvironmentInfo, Dictionary<Guid, object>>)args.Result;
+                    var gone = batch.Items.Where(item => !found.ContainsKey(Key(item))).ToList();
+                    batch.Items.RemoveAll(gone.Contains);
+                    var targets = batch.Items.Select(item => found[Key(item)]).ToList();
+                    targets.OfType<PendingRequest>().ToList().ForEach(request => request.ApprovalTitle = GridTitle(request.ApprovalId));
+                    Run(batch, environment, targets, gone.Select(item => item.Title + ": " + (cancel ? "it has already finished." : "it is no longer waiting on that approver (done, or answered or reassigned by someone else).")).ToList());
                 },
             });
         }
@@ -606,6 +864,7 @@ namespace ApprovalAdministrationTool
             }
 
             settings.BorrowedRows = settings.BorrowedRows ?? new List<BorrowedRow>();
+            settings.Batches = settings.Batches ?? new List<ActionBatch>();
             ExecuteMethod(LoadApprovals); // asks for a connection first when there is none
         }
 
@@ -645,7 +904,7 @@ namespace ApprovalAdministrationTool
                     queryEditor.SetTableColumns(result.TableColumns);
                     UpdateActionButtons();
                     if (result.Approvals.Rows.Count == 0) Tell("No approvals match the query.", "Approvals");
-                    if (adminAccess?.IsSystemAdministrator == true) OfferLeftovers();
+                    if (adminAccess?.IsSystemAdministrator == true && !OfferLeftovers()) OfferUnfinished(); // rows first: a batch cut short may have left some
                 }
             });
         }
@@ -674,7 +933,7 @@ namespace ApprovalAdministrationTool
         public override void UpdateConnection(IOrganizationService newService, ConnectionDetail detail, string actionName, object parameter)
         {
             base.UpdateConnection(newService, detail, actionName, parameter);
-            (profilePhotos, tenantId, adminAccess, accessProblem, leftoversOffered) = (new ProfilePhotos(), null, null, null, false);
+            (profilePhotos, tenantId, adminAccess, accessProblem, leftoversOffered, unfinishedOffered) = (new ProfilePhotos(), null, null, null, false, false);
             if (settings == null || detail == null) return; // settings is null until Load, which loads the approvals itself
             settings.LastUsedOrganizationWebappUrl = detail.WebApplicationUrl;
             LogInfo("Connection has changed to: {0}", detail.WebApplicationUrl);

@@ -17,6 +17,7 @@ using Label = System.Windows.Forms.Label;
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
 
 // Custom responses, approvals that wait for everyone, the System Administrator check, the record of borrowed rows,
+// the checks before a batch and the batch journal,
 // and Remind (an email through Microsoft Graph, worded from an editable template). Dataverse and the HTTP APIs are faked.
 
 class Http : HttpMessageHandler
@@ -51,7 +52,7 @@ class Org : IOrganizationService
 {
     public Guid Approval = Guid.NewGuid(), Ann = Guid.NewGuid(), Ben = Guid.NewGuid(), Admin = Guid.NewGuid(), RAnn = Guid.NewGuid(), RBen = Guid.NewGuid();
     public bool AdminDirect, AdminThroughTeam; public List<string> Log = new List<string>(); public Dictionary<Guid, Guid> Owners = new Dictionary<Guid, Guid>();
-    public int Responses;
+    public int Responses, ApprovalState;
     Entity Req(Guid id, Guid owner)
     {
         var e = new Entity("msdyn_flow_approvalrequest", id);
@@ -68,7 +69,7 @@ class Org : IOrganizationService
     {
         if (n == "msdyn_flow_approvalrequest") return Req(id, id == RAnn ? Ann : Ben);
         if (n == "systemuser") { var u = new Entity(n, id); u["fullname"] = "Ada Admin"; return u; }
-        var e = new Entity(n, id); e["ownerid"] = new EntityReference("systemuser", Ann); e["msdyn_flow_approval_currentstepnumber"] = 0; return e;
+        var e = new Entity(n, id); e["ownerid"] = new EntityReference("systemuser", Ann); e["msdyn_flow_approval_currentstepnumber"] = 0; e["statecode"] = new OptionSetValue(ApprovalState); return e;
     }
     public EntityCollection RetrieveMultiple(QueryBase q)
     {
@@ -275,6 +276,76 @@ static class NewFeaturesTest
         var back = new XmlSerializer(settingsType).Deserialize(new StringReader(xml.ToString()));
         var backRows = (System.Collections.IList)settingsType.GetProperty("BorrowedRows").GetValue(back);
         Check(backRows.Count == 1 && (Guid)rowType.GetProperty("RowId").GetValue(backRows[0]) == org.RBen, "borrowed rows are saved with the settings (XML) and read back");
+
+        // ---- before a batch: every approval is checked first, changing nothing
+        org.Owners.Clear(); org.Log.Clear(); http.Log.Clear();
+        reqType.GetProperty("Options").SetValue(pending[0], "[\"Approve\",\"Reject\"]");
+        object JUser(Guid id, string name) { var u = Activator.CreateInstance(userType); userType.GetProperty("Id").SetValue(u, id); userType.GetProperty("Name").SetValue(u, name); return u; }
+        string JPre(object caller, string response = null, object to = null) => (string)svcType.GetMethod("Precheck", new[] { reqType, userType, typeof(string), userType }).Invoke(svc, new[] { pending[0], caller, response, to });
+        Check(JPre(admin, "Approve") == null, "a request still waiting passes the check");
+        Check(org.Log.Count == 0 && http.Log.Count == 0, "the check changes nothing and calls no API");
+        Check(JPre(admin, "Maybe")?.Contains("\"Maybe\" is not one of its responses (Approve, Reject)") == true, "a response it doesn't offer is refused: " + JPre(admin, "Maybe"));
+        Check(JPre(admin, null, admin)?.StartsWith("Teams won't reassign an approval to the person doing the reassigning") == true, "reassigning to yourself is refused");
+        Check(JPre(admin, null, JUser(Guid.NewGuid(), "Cara")) == null, "reassigning to someone not in its steps passes");
+        org.Owners[org.RBen] = org.Ann;
+        Check(JPre(admin, "Approve")?.Contains("answered or reassigned by someone else") == true, "one answered or reassigned since it was loaded is refused");
+        org.Owners.Clear();
+        var jOpenType = T("Services.OpenApproval"); var jOpen = Activator.CreateInstance(jOpenType); jOpenType.GetProperty("ApprovalId").SetValue(jOpen, org.Approval);
+        string JPreOpen() => (string)svcType.GetMethod("Precheck", new[] { jOpenType }).Invoke(svc, new[] { jOpen });
+        Check(JPreOpen() == null, "an open approval passes the cancel check");
+        org.ApprovalState = 1; Check(JPreOpen()?.Contains("already finished") == true, "one finished since is refused for cancel"); org.ApprovalState = 0;
+
+        var jCtl = T("ApprovalAdminControl"); var jBatchType = T("ActionBatch"); var jItemType = T("BatchItem"); var jStateType = T("BatchItemState"); var jActionType = T("Services.ApprovalAction");
+        object JItem(string title, string state = "Waiting", string result = null, string response = null)
+        {
+            var i = Activator.CreateInstance(jItemType);
+            jItemType.GetProperty("Title").SetValue(i, title); jItemType.GetProperty("State").SetValue(i, Enum.Parse(jStateType, state));
+            jItemType.GetProperty("Result").SetValue(i, result); jItemType.GetProperty("Response").SetValue(i, response); jItemType.GetProperty("ApprovalId").SetValue(i, org.Approval);
+            return i;
+        }
+        object JBatch(string action, params object[] items)
+        {
+            var b = Activator.CreateInstance(jBatchType); jBatchType.GetProperty("Action").SetValue(b, Enum.Parse(jActionType, action));
+            var list = (System.Collections.IList)jBatchType.GetProperty("Items").GetValue(b); foreach (var i in items) list.Add(i);
+            return b;
+        }
+        object JStatic(string name, params object[] a) => jCtl.GetMethod(name, F).Invoke(null, a);
+        string JWords(object b) { var w = JStatic("Words", b); return string.Join("|", w.GetType().GetFields().Select(f => f.GetValue(w))); }
+
+        var jRemindBatch = JBatch("Remind", JItem("Budget (Ben)"));
+        Check(((string)JStatic("Check", svc, jRemindBatch, ((System.Collections.IList)jBatchType.GetProperty("Items").GetValue(jRemindBatch))[0], pending[0], admin))?.Contains("no Microsoft Entra ID account") == true, "Remind: an approver who can't be emailed is caught before anything is sent");
+        Check(((string)JStatic("Check", svc, jRemindBatch, ((System.Collections.IList)jBatchType.GetProperty("Items").GetValue(jRemindBatch))[0], pending[0], JUser(org.Ben, "Ben"))) == "That approver is you, so there is no one to remind.", "Remind: reminding yourself is caught first");
+        Check(JWords(JBatch("Approve", JItem("A", response: "Approve"))) == "Approve|Approving|approved", "words for Approve: " + JWords(JBatch("Approve", JItem("A", response: "Approve"))));
+        Check(JWords(JBatch("Approve", JItem("A", response: "Yes, book it"))) == "Approve|Responding|answered", "words for Approve with a custom response");
+        var jReassignBatch = JBatch("Reassign", JItem("A")); jBatchType.GetProperty("NewApproverName").SetValue(jReassignBatch, "Cara");
+        Check(JWords(jReassignBatch) == "Reassign|Reassigning|reassigned to Cara" && JWords(JBatch("Cancel")) == "Cancel approval|Cancelling|cancelled", "words for Reassign and Cancel");
+
+        var jSome = (string)JStatic("Refusal", "approved", new List<string> { "Budget (Ben): it moved on" }, 2);
+        Check(jSome == "Nothing has been approved yet. 1 of 3 can't be:\n\nBudget (Ben): it moved on\n\nGo ahead with the other 2?", "some can't be done: nothing done yet, asks about the rest: " + jSome);
+        var jNone = (string)JStatic("Refusal", "cancelled", new List<string> { "Budget: finished" }, 0);
+        Check(jNone == "Nothing has been cancelled yet. It can't be:\n\nBudget: finished", "none can be done: says so, asks nothing: " + jNone);
+
+        // ---- the batch journal: what a batch jCut short did, and what is left to try jAgain
+        var jCut = JBatch("Approve", JItem("A", "Done"), JItem("B", "Started"), JItem("C", "Failed", "boom"), JItem("D"));
+        jBatchType.GetProperty("Comments").SetValue(jCut, "Approved by Ada");
+        Check(((System.Collections.IList)JStatic("Unfinished", jCut)).Count == 3, "a cut-short Approve: everything not done is left to try again (each is checked first)");
+        var jCutRemind = JBatch("Remind", JItem("A", "Done"), JItem("B", "Started"), JItem("C", "Failed", "boom"), JItem("D"));
+        Check(((System.Collections.IList)JStatic("Unfinished", jCutRemind)).Count == 2, "a cut-short Remind: one under way may have been sent, so it is not sent again");
+        var jSaid2 = (string)JStatic("UnfinishedText", jCut, 3);
+        Check(jSaid2.Contains("Approve on 4 approvals") && jSaid2.Contains("✓ A: approved") && jSaid2.Contains("? B: under way when it stopped, so it may have gone through")
+            && jSaid2.Contains("✗ C: failed (boom)") && jSaid2.Contains("• D: not started") && jSaid2.Contains("Try the 3 not done again?"), "the cut-short batch is described item by item: " + jSaid2.Replace("\n", " / "));
+        var jAgain = JStatic("Retry", jCut, ((System.Collections.IEnumerable)JStatic("Unfinished", jCut)).Cast<object>());
+        var jAgainItems = ((System.Collections.IList)jBatchType.GetProperty("Items").GetValue(jAgain)).Cast<object>().ToList();
+        Check(jAgainItems.Count == 3 && jAgainItems.All(i => jItemType.GetProperty("State").GetValue(i).ToString() == "Waiting" && jItemType.GetProperty("Result").GetValue(i) == null)
+            && (string)jBatchType.GetProperty("Comments").GetValue(jAgain) == "Approved by Ada", "trying again makes a fresh batch with the same comment, items not started");
+
+        var jWithBatch = Activator.CreateInstance(settingsType);
+        ((System.Collections.IList)settingsType.GetProperty("Batches").GetValue(jWithBatch)).Add(jCut);
+        var jXml2 = new StringWriter(); new XmlSerializer(settingsType).Serialize(jXml2, jWithBatch);
+        var jBackBatch = ((System.Collections.IList)settingsType.GetProperty("Batches").GetValue(new XmlSerializer(settingsType).Deserialize(new StringReader(jXml2.ToString()))))[0];
+        var jBackItems = ((System.Collections.IList)jBatchType.GetProperty("Items").GetValue(jBackBatch)).Cast<object>().ToList();
+        Check(jBatchType.GetProperty("Action").GetValue(jBackBatch).ToString() == "Approve" && jBackItems.Count == 4 && jItemType.GetProperty("State").GetValue(jBackItems[2]).ToString() == "Failed"
+            && (string)jItemType.GetProperty("Result").GetValue(jBackItems[2]) == "boom", "the batch journal is saved with the settings (XML) and read back");
 
         // ---- Remind: always an email from the admin's mailbox, worded from an editable template
         var remType = T("Services.ReminderService");

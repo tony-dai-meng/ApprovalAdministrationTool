@@ -83,6 +83,16 @@ same service Teams and Power Automate use, so flows carry on and every card stay
 - **Borrowed rows are tracked.** Actions briefly assign a row to you (see below). Each one is recorded in the tool's
   settings until it is given back. If XrmToolBox closes in the middle of an action, the tool offers to give those rows
   back the next time you connect to that environment.
+- **Everything is checked before anything is done.** When you act on several approvals, the tool first re-checks every
+  one without changing anything. It confirms each is still waiting on the same approver on the current step, the
+  response is one it offers, and a new approver is neither you nor already in its steps. A reminder is checked to
+  have someone who can be emailed. If any fails, nothing has been done yet: you see why, and choose whether to go ahead
+  with the rest.
+- **Batches are journalled.** A batch is written to the tool's settings before the first approval is acted on. Each
+  approval is marked as it starts and ends, and each result goes to the XrmToolBox log. If some fail, you can try them
+  again straight away. If XrmToolBox closes in the middle, the next connection to that environment shows what was
+  done and offers to try the rest. Each is checked again first, so nothing is done twice. One reminder that was
+  under way is not sent again.
 
 ## Getting started
 
@@ -166,7 +176,7 @@ flowchart TB
 | `Models/` | `ApprovalColumns`: the one list of columns, used by both the query and the grid. Also column definitions (hover text) and readable values for choices and lookups. |
 | `Services/` | All Dataverse, Teams Approvals and Graph work. No UI code, so it runs safely off the UI thread and can be tested with a fake `IOrganizationService`. |
 | `Controls/` | The grid, query editor, preview pane, action panel and dialogs. They never call Dataverse. |
-| `Settings.cs` | Saved settings: the optional client ID, the encrypted Teams Approvals sign-in, and rows borrowed by actions that have not been given back yet. |
+| `Settings.cs` | Saved settings: the optional client ID, the encrypted Teams Approvals sign-in, reminder wording, rows borrowed by actions that have not been given back yet, and the journal of batches under way. |
 | `Tests/` | Console test suites run against the built DLL with fakes, and the script that runs them. See [Tests](#tests). |
 
 ### Main data
@@ -225,6 +235,14 @@ assigns it back. Afterwards the approval's history still shows who it was with, 
 with the owner it started with. Each borrowed row is written to the settings file before it is assigned and removed
 once it is back, so a crash in between cannot silently leave rows with the admin. Leftovers are offered back on the
 next connection, and only if the admin still owns them.
+
+**Check everything first, journal the rest (no true transactions).**
+The Teams Approvals API takes one approval per call and cannot roll back. An answered approval resumes its flow at
+once, and an email cannot be unsent. So a batch can't be all-or-nothing. Instead, the failures that can be foreseen
+(someone answered first, the approval moved on, a response it doesn't offer, a person Teams will refuse) are caught
+by a read-only pass over the whole batch before anything is done. Failures that can't be foreseen (the network, the
+API refusing) are written to a journal, so a batch cut short is never a guess. You see exactly what went through and
+can finish the rest safely.
 
 **System Administrators only.**
 Assigning other people's rows and answering for them is a power that belongs to administrators. Checking the role up

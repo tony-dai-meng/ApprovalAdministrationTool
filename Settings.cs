@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using ApprovalAdministrationTool.Services;
 
 namespace ApprovalAdministrationTool
 {
@@ -35,6 +36,56 @@ namespace ApprovalAdministrationTool
         /// offered back the next time the tool connects to that environment.
         /// </summary>
         public List<BorrowedRow> BorrowedRows { get; set; } = new List<BorrowedRow>();
+
+        /// <summary>
+        /// Actions on several approvals that are under way: written before the first one is acted on, each item marked as
+        /// it starts and ends, and removed when the batch finishes. One left here (XrmToolBox closed or crashed in the
+        /// middle) is offered the next time the tool connects to that environment, to try the ones not done again.
+        /// </summary>
+        public List<ActionBatch> Batches { get; set; } = new List<ActionBatch>();
+    }
+
+    /// <summary>An action on several approvals and everything needed to do it again (see <see cref="Settings.Batches"/>).</summary>
+    public class ActionBatch
+    {
+        public string OrganizationUrl { get; set; }
+        public ApprovalAction Action { get; set; }
+        public DateTime StartedOn { get; set; }
+        public string Comments { get; set; }
+
+        /// <summary>Reassign: who to.</summary>
+        public Guid NewApproverId { get; set; }
+        public string NewApproverName { get; set; }
+        public string NewApproverEmail { get; set; }
+
+        /// <summary>Remind: the email's subject and message templates, and the sender's name for [Sender].</summary>
+        public string Subject { get; set; }
+        public string Message { get; set; }
+        public string Sender { get; set; }
+
+        public List<BatchItem> Items { get; set; } = new List<BatchItem>();
+    }
+
+    public enum BatchItemState { Waiting, Started, Done, Failed }
+
+    /// <summary>One approval (request) in an <see cref="ActionBatch"/>.</summary>
+    public class BatchItem
+    {
+        public Guid ApprovalId { get; set; }
+
+        /// <summary>The approver's request acted on; empty for Cancel, which acts on the approval.</summary>
+        public Guid RequestId { get; set; }
+
+        /// <summary>How it is shown: the approval's title, the approver and the response.</summary>
+        public string Title { get; set; }
+
+        /// <summary>Approve, Reject or Respond: the response sent.</summary>
+        public string Response { get; set; }
+
+        public BatchItemState State { get; set; }
+
+        /// <summary>Why it failed, or a warning it ended with.</summary>
+        public string Result { get; set; }
     }
 
     /// <summary>A row the tool assigned to the admin for an action (see <see cref="Settings.BorrowedRows"/>).</summary>

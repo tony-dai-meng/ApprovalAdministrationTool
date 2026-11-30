@@ -365,13 +365,7 @@ namespace ApprovalAdministrationTool.Services
             var row = new EntityReference(RequestEntity, request.RequestId) { Name = request.ApprovalTitle };
             CheckStillWaiting(request, service.Retrieve(ApprovalColumns.EntityName, request.ApprovalId, new ColumnSet(ApprovalSteps.CurrentStep)));
 
-            // The API is told the approval but not the request, so it could not tell the caller's own request from this one.
-            if (request.Approver.Id != caller.Id && OtherRequests(request, caller.Id, true).Count > 0)
-            {
-                throw new InvalidOperationException(caller.Name + " is also an approver of this approval and has not answered yet, so Teams could not " +
-                    "tell whose request this answers. Answer or reassign " + caller.Name + "'s own request first.");
-            }
-
+            CheckNotAlsoApprover(request, caller);
             var recordOwner = ApprovalOwner(request.ApprovalId);
             var responsesBefore = CountResponses(request.ApprovalId, caller);
             Act(undo =>
@@ -403,6 +397,48 @@ namespace ApprovalAdministrationTool.Services
             var closed = WaitUntil(() => service.Retrieve(row.LogicalName, row.Id, new ColumnSet("statecode")).Get<OptionSetValue>("statecode")?.Value == 1);
             return Lines(closed ? null : "Teams accepted it, but the approval is still open in Dataverse. Refresh in a minute to check.",
                 GiveBack(row, approval.Owner, caller, "the approval"), AttachComment(row, comments));
+        }
+
+        // ------------------------------------------------------------ checks before a batch (they change nothing)
+
+        /// <summary>
+        /// Why <paramref name="caller"/> cannot act on the request now, or null: it must still be waiting on the same
+        /// approver on the current step; a <paramref name="response"/> must be one it offers, from a caller who is not also
+        /// waiting on it; a <paramref name="newApprover"/> must be neither the caller nor already in its steps.
+        /// </summary>
+        public string Precheck(PendingRequest request, UserOption caller, string response = null, UserOption newApprover = null) => Problem(() =>
+        {
+            CheckStillWaiting(request, service.Retrieve(ApprovalColumns.EntityName, request.ApprovalId, new ColumnSet(ApprovalSteps.CurrentStep)));
+            if (response != null)
+            {
+                if (!request.Accepts(response)) throw new InvalidOperationException("\"" + response + "\" is not one of its responses (" + string.Join(", ", request.Choices) + ").");
+                CheckNotAlsoApprover(request, caller);
+            }
+
+            if (newApprover == null) return;
+            if (newApprover.Id == caller.Id) throw new InvalidOperationException("Teams won't reassign an approval to the person doing the reassigning. Pick someone else.");
+            CheckNotInSteps(request, newApprover);
+        });
+
+        /// <summary>Why the approval cannot be cancelled now (it has finished), or null.</summary>
+        public string Precheck(OpenApproval approval) => Problem(() =>
+        {
+            if (service.Retrieve(ApprovalColumns.EntityName, approval.ApprovalId, new ColumnSet("statecode")).Get<OptionSetValue>("statecode")?.Value != 0)
+                throw new InvalidOperationException("It has already finished (answered or cancelled) in the meantime.");
+        });
+
+        /// <summary>The refusal a check throws, or null. Anything else (Dataverse unreachable, say) is thrown on.</summary>
+        private static string Problem(Action check)
+        {
+            try
+            {
+                check();
+                return null;
+            }
+            catch (InvalidOperationException ex)
+            {
+                return ex.Message;
+            }
         }
 
         /// <summary>Attaches the comment as a text file (Teams shows a note without a file as "null.txt").</summary>
@@ -503,6 +539,19 @@ namespace ApprovalAdministrationTool.Services
             if (current.Get<OptionSetValue>("statecode")?.Value != 0 || current.Get<EntityReference>("ownerid")?.Id != request.Approver.Id) throw new InvalidOperationException("It was answered or reassigned by someone else in the meantime. Refresh and try again.");
 
             ApprovalSteps.CheckCurrent(current, approval);
+        }
+
+        /// <summary>
+        /// Refuses a caller who is another approver of it and has not answered: the API is told the approval but not the
+        /// request, so it could not tell the caller's own request from this one.
+        /// </summary>
+        private void CheckNotAlsoApprover(PendingRequest request, UserOption caller)
+        {
+            if (request.Approver.Id != caller.Id && OtherRequests(request, caller.Id, true).Count > 0)
+            {
+                throw new InvalidOperationException(caller.Name + " is also an approver of this approval and has not answered yet, so Teams could not " +
+                    "tell whose request this answers. Answer or reassign " + caller.Name + "'s own request first.");
+            }
         }
 
         /// <summary>Refuses a new approver who already has an open request on the approval (Teams refuses that).</summary>
