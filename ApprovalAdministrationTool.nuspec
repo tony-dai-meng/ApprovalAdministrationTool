@@ -8,7 +8,7 @@
 <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
   <metadata>
     <id>ApprovalAdministrationTool</id>
-    <version>1.2026.11.2</version>
+    <version>1.2026.11.3</version>
     <title>PA Approval Admin Tool</title>
     <authors>Tony Dai</authors>
     <owners>Tony Dai</owners>
@@ -19,7 +19,9 @@
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
     <description>Empower your Approval Administration Functions: Delegate, Approve on behalf of another user and more! Find Power Automate approvals across the environment, see who they are waiting on and the flow they came from, then approve, reject, cancel, reassign or send a reminder for one or many at once.</description>
     <summary>Empower your Approval Administration Functions: Delegate, Approve on behalf of another user and more!</summary>
-    <releaseNotes>1.2026.11.2: Reminders are now always emails, with a subject and message you can edit each time (placeholders such as [First name], [Title] and [Link], and a preview) and keep as your default. Switching connection reloads the approvals for the new environment.
+    <releaseNotes>1.2026.11.3: Safer actions on many approvals. Every approval is checked first without changing anything; if any can no longer be done, nothing has been done yet, and you see why and choose whether to go ahead with the rest. Each batch is recorded as it runs: failed ones can be tried again at once, and a batch cut short (XrmToolBox closed) is offered to finish on the next connection, without doing anything twice.
+
+1.2026.11.2: Reminders are now always emails, with a subject and message you can edit each time (placeholders such as [First name], [Title] and [Link], and a preview) and keep as your default. Switching connection reloads the approvals for the new environment.
 
 1.2026.11.1: Sequential approvals, approval flow chart, custom responses, reminders by Teams chat or email, approve, reject, cancel and reassign through the Teams Approvals API, and safety checks for admin actions.</releaseNotes>
     <copyright>Copyright © 2025 Tony Dai</copyright>

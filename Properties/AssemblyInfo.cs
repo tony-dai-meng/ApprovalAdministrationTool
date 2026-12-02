@@ -34,5 +34,5 @@ using System.Runtime.InteropServices;
 // [assembly: AssemblyVersion("1.0.*")]
 // XrmToolBox shows this as the tool's version. Keep both values the same, and when publishing to the Tool Library
 // make the NuGet package version match it, otherwise XrmToolBox always reports an update as available.
-[assembly: AssemblyVersion("1.2026.11.2")]
-[assembly: AssemblyFileVersion("1.2026.11.2")]
+[assembly: AssemblyVersion("1.2026.11.3")]
+[assembly: AssemblyFileVersion("1.2026.11.3")]
