@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Linq;
 using System.Net;
 using System.Windows.Forms;
 using Markdig;
@@ -28,6 +29,7 @@ namespace ApprovalAdministrationTool.Controls
             ".empty{color:#605e5c;font-style:italic;}";
 
         private const string FlowElementId = "flow";
+        private const int CommentLines = 30; // longest comment shown on hover, so it always fits on the screen
 
         private readonly WebBrowser browser;
         private string pendingFlowHtml; // the flow chart for the last page set
@@ -35,6 +37,10 @@ namespace ApprovalAdministrationTool.Controls
         private int pageNumber; // of the last page set, stamped on its body
         private string page; // the last page set
         private int reloads; // times the last page was set again because another replaced it
+
+        // A WinForms tooltip rather than one drawn in the page: the pane's edges would cut that off. Opens only while this window is the active one.
+        private readonly ToolTip commentTip = new ToolTip();
+        private string commentShown; // the text in commentTip while it is up
 
         public WebContentControl()
         {
@@ -51,6 +57,7 @@ namespace ApprovalAdministrationTool.Controls
             browser.Navigating += Browser_Navigating;
             browser.DocumentCompleted += Browser_DocumentCompleted;
             Controls.Add(browser);
+            Disposed += (sender, e) => commentTip.Dispose();
             ShowMessage("Select an approval to see its details.");
         }
 
@@ -89,6 +96,7 @@ namespace ApprovalAdministrationTool.Controls
 
         private void SetBody(string body)
         {
+            HideComment();
             pendingFlowHtml = null;
             loading = true;
             pageNumber++;
@@ -117,7 +125,42 @@ namespace ApprovalAdministrationTool.Controls
             }
 
             loading = false;
+            browser.Document.MouseOver -= Document_MouseOver;
+            browser.Document.MouseOver += Document_MouseOver;
+            browser.Document.MouseLeave -= Document_MouseLeave;
+            browser.Document.MouseLeave += Document_MouseLeave;
             ApplyFlow();
+        }
+
+        // ---------------------------------------------------------------- comments, on hover over a speech bubble
+
+        /// <summary>Shows the comment while the mouse is over a speech bubble in the flow chart, and hides it once it is not.</summary>
+        private void Document_MouseOver(object sender, HtmlElementEventArgs e)
+        {
+            var bubble = browser.Document?.GetElementFromPoint(e.ClientMousePosition);
+            while (bubble != null && string.IsNullOrEmpty(bubble.GetAttribute(ApprovalFlowHtml.CommentAttribute))) bubble = bubble.Parent;
+            var text = bubble == null ? null : CommentText(bubble.GetAttribute(ApprovalFlowHtml.CommentByAttribute), bubble.GetAttribute(ApprovalFlowHtml.CommentAttribute));
+            if (text == commentShown) return;
+            HideComment();
+            if (text == null) return;
+            commentShown = text;
+            commentTip.Show(text, browser, e.ClientMousePosition.X + 14, e.ClientMousePosition.Y + 18); // clear of the pointer
+        }
+
+        private void Document_MouseLeave(object sender, HtmlElementEventArgs e) => HideComment();
+
+        private void HideComment()
+        {
+            if (commentShown == null) return;
+            commentShown = null;
+            commentTip.Hide(browser);
+        }
+
+        /// <summary>Who commented, then the comment with its own line breaks, wrapped, and cut short (saying so) if very long.</summary>
+        internal static string CommentText(string by, string comment)
+        {
+            var lines = comment.Replace("\r\n", "\n").Split('\n').SelectMany(line => DataGridControl.WrapWords(line).Split('\n')).ToList();
+            return by + " commented:\n\n" + string.Join("\n", lines.Take(CommentLines)) + (lines.Count > CommentLines ? "\n[The rest of this comment is too long to show here]" : string.Empty);
         }
 
         /// <summary>Puts the chart into the page once the page has loaded.</summary>
@@ -131,6 +174,7 @@ namespace ApprovalAdministrationTool.Controls
             var element = browser.Document?.GetElementById(FlowElementId);
             if (element != null)
             {
+                HideComment(); // its bubble is being replaced
                 element.InnerHtml = pendingFlowHtml; // kept, in case the page has to be set again
             }
         }

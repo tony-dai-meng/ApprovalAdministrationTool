@@ -53,7 +53,9 @@ same service Teams and Power Automate use, so flows carry on and every card stay
 - A preview pane with the approval's details, rendered from the Markdown written in the flow.
 - A left-to-right **approval flow chart**: the requester, then each step with the people it went to. Each person shows
   their Microsoft 365 profile photo (or initials), name and job title, and where they stand (approved, rejected,
-  waiting, not started, no response). "Currently with" points at whoever the approval is waiting on.
+  waiting, not started, no response). "Currently with" points at whoever the approval is waiting on. A speech bubble
+  marks anyone who left a comment with their response: hover over it to read the comment. If an
+  approval was reassigned, everyone who had it is stacked in that step, with arrows down to whoever has it now.
 
 **Act on approvals**
 

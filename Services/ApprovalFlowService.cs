@@ -17,6 +17,7 @@ namespace ApprovalAdministrationTool.Services
         Responded,   // a custom response
         NotStarted,  // a later step of an approval that is still open
         NoResponse,  // the approval finished without this person answering
+        Reassigned,  // passed on to someone else
     }
 
     /// <summary>A person in the approval flow chart.</summary>
@@ -30,6 +31,12 @@ namespace ApprovalAdministrationTool.Services
 
         /// <summary>The response as given, for custom responses (e.g. "Hello").</summary>
         public string Response { get; set; }
+
+        /// <summary>The comment given with the response, or null if there is none.</summary>
+        public string Comment { get; set; }
+
+        /// <summary>Who had this person's request before them, first to last (empty unless it was reassigned).</summary>
+        public List<FlowPerson> ReassignedFrom { get; } = new List<FlowPerson>();
 
         /// <summary>The Dataverse user image, if the user has one (used when no Microsoft 365 photo can be read).</summary>
         public byte[] DataverseImage { get; set; }
@@ -52,13 +59,13 @@ namespace ApprovalAdministrationTool.Services
         /// <summary>The step the approval is on, or null when it is finished.</summary>
         public int? CurrentStep { get; set; }
 
-        public IEnumerable<FlowPerson> Everyone => new[] { Requester }.Where(p => p != null).Concat(Steps.SelectMany(s => s.People));
+        public IEnumerable<FlowPerson> Everyone => new[] { Requester }.Where(p => p != null).Concat(Steps.SelectMany(s => s.People).SelectMany(p => p.ReassignedFrom.Concat(new[] { p })));
     }
 
     /// <summary>
     /// Reads an approval's flow for the chart: the requester (the approval's owner), and for each step the people its
-    /// requests went to and whether they answered. Requests that were reassigned are left out (the request made for
-    /// the new approver takes their place). Responses are matched to people by owner and step. No UI code.
+    /// requests went to and whether they answered. A request that was reassigned is replaced by the one made for the new
+    /// approver, who keeps the list of those who had it before. Responses are matched to people by owner and step. No UI code.
     /// </summary>
     internal sealed class ApprovalFlowService
     {
@@ -69,6 +76,7 @@ namespace ApprovalAdministrationTool.Services
         private const string ResponseApprovalLookup = "msdyn_flow_approvalresponse_approval";
         private const string ResponseStep = "msdyn_flow_approvalresponse_stepnumber";
         private const string ResponseValue = "msdyn_flow_approvalresponse_response";
+        private const string ResponseComments = "msdyn_flow_approvalresponse_comments";
         private const int ReassignedStatus = 192350000;
 
         private readonly IOrganizationService service;
@@ -114,7 +122,9 @@ namespace ApprovalAdministrationTool.Services
                     var owner = request.GetAttributeValue<EntityReference>("ownerid");
                     if (owner == null || step.People.Any(p => p.User.Id == owner.Id)) continue;
 
-                    step.People.Add(Person(owner, request, users));
+                    var person = Person(owner, request, users);
+                    person.ReassignedFrom.AddRange(Earlier(request, requests, users));
+                    step.People.Add(person);
                 }
 
                 flow.Steps.Add(step);
@@ -122,6 +132,20 @@ namespace ApprovalAdministrationTool.Services
 
             SetStates(flow, responses);
             return flow;
+        }
+
+        /// <summary>Who had a request before it was reassigned, first to last.</summary>
+        private static IEnumerable<FlowPerson> Earlier(Entity request, List<Entity> requests, Dictionary<Guid, Entity> users)
+        {
+            var chain = new List<Entity> { request };
+            while (requests.FirstOrDefault(r => r.Id == chain[0].GetAttributeValue<EntityReference>(RequestReassignedFrom)?.Id) is Entity previous && !chain.Contains(previous)) chain.Insert(0, previous);
+            foreach (var earlier in chain.Take(chain.Count - 1))
+            {
+                if (!(earlier.GetAttributeValue<EntityReference>("ownerid") is EntityReference owner)) continue;
+                var person = Person(owner, earlier, users);
+                person.State = FlowState.Reassigned;
+                yield return person;
+            }
         }
 
         /// <summary>Marks who answered (and how), who the approval waits on, and who it has not reached yet.</summary>
@@ -144,6 +168,8 @@ namespace ApprovalAdministrationTool.Services
                     {
                         var value = response.GetAttributeValue<string>(ResponseValue);
                         person.Response = value;
+                        var comment = response.GetAttributeValue<string>(ResponseComments)?.Trim();
+                        person.Comment = string.IsNullOrEmpty(comment) ? null : comment;
                         person.State = string.Equals(value, "Approve", StringComparison.OrdinalIgnoreCase) ? FlowState.Approved
                             : string.Equals(value, "Reject", StringComparison.OrdinalIgnoreCase) ? FlowState.Rejected
                             : FlowState.Responded;
@@ -166,7 +192,7 @@ namespace ApprovalAdministrationTool.Services
 
         private List<Entity> GetResponses(Guid approvalId)
         {
-            var query = new QueryExpression(ResponseEntity) { ColumnSet = new ColumnSet("ownerid", ResponseStep, ResponseValue, "createdon") };
+            var query = new QueryExpression(ResponseEntity) { ColumnSet = new ColumnSet("ownerid", ResponseStep, ResponseValue, ResponseComments, "createdon") };
             query.Criteria.AddCondition(ResponseApprovalLookup, ConditionOperator.Equal, approvalId);
             query.AddOrder("createdon", OrderType.Ascending);
             return service.RetrieveMultiple(query).Entities.ToList();

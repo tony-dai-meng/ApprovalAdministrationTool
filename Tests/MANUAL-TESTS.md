@@ -62,3 +62,11 @@ Notes:
   Expect a list showing what was approved, what was under way and what was not started, and an offer to try the rest.
   Choose Yes: anything that went through after all is reported as no longer waiting, not approved twice.
 - Settings\ApprovalAdministrationTool.xml shows the batch under `<Batches>` while it runs, and it is gone when the batch finishes.
+
+## 8. Comments in the flow chart
+
+- Select an approval someone answered with a comment. Expect a blue speech bubble beside their photo. Hover over it:
+  their name and the comment appear, and stay until you move off it.
+- Someone who answered without a comment, or has not answered, has no bubble.
+- Select an approval that was reassigned (twice, if you have one). Expect the first approver at the top of that step marked
+  "Reassigned", with an arrow down to each person it went to next.

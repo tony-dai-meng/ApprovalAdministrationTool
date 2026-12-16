@@ -129,7 +129,7 @@ namespace ApprovalAdministrationTool.Controls
             + (hasValueSwitch ? "\n\n" + WrapWords("Click the ⇄ icon in this header to switch this column between friendly values and the values stored in Dataverse.") : string.Empty)
             + "\n\n" + WrapWords("Click the filter icon in this header to show only rows with the values you tick. Filters on different columns apply together: a row is shown only if it matches every one.");
 
-        private static string WrapWords(string text)
+        internal static string WrapWords(string text)
         {
             var lines = new List<string> { string.Empty };
             foreach (var word in text.Split(' '))

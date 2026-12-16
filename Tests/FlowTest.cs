@@ -43,6 +43,9 @@ class Quiet : Form
 
 static class FlowTest
 {
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, IntPtr l);
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SetActiveWindow(IntPtr h);
     static int failures;
     static void Check(bool ok, string what) { Console.WriteLine((ok ? "PASS " : "FAIL ") + what); if (!ok) failures++; }
     const BindingFlags F = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static;
@@ -67,6 +70,8 @@ static class FlowTest
 
     static Entity User(Guid id, string name, string title) { var u = new Entity("systemuser", id); u["fullname"] = name; if (title != null) u["title"] = title; u["azureactivedirectoryobjectid"] = Guid.NewGuid(); return u; }
 
+    const string Comment = "  Fine by me & \"HR\" <b>now</b>\nCheck the dates.  ";
+
     static Db Sequential(int currentStep)
     {
         var db = new Db();
@@ -74,7 +79,7 @@ static class FlowTest
         db.Rows.Add(a);
         db.Rows.Add(Request(r0, diego, 0)); db.Rows.Add(Request(r1old, megan, 1, 192350000)); db.Rows.Add(Request(r1, alex, 1, 1, r1old)); db.Rows.Add(Request(r2, grady, 2));
         var resp = new Entity("msdyn_flow_approvalresponse", Guid.NewGuid()); resp["msdyn_flow_approvalresponse_approval"] = new EntityReference("msdyn_flow_approval", approval);
-        resp["ownerid"] = new EntityReference("systemuser", tony); resp["msdyn_flow_approvalresponse_stepnumber"] = 0; resp["msdyn_flow_approvalresponse_response"] = "Approve"; db.Rows.Add(resp);
+        resp["ownerid"] = new EntityReference("systemuser", tony); resp["msdyn_flow_approvalresponse_stepnumber"] = 0; resp["msdyn_flow_approvalresponse_response"] = "Approve"; resp["msdyn_flow_approvalresponse_comments"] = Comment; db.Rows.Add(resp);
         db.Rows.Add(User(tony, "Tony Dai", null)); db.Rows.Add(User(diego, "Diego Siciliani", "HR Manager")); db.Rows.Add(User(alex, "Alex Wilber", "Marketing Assistant"));
         db.Rows.Add(User(grady, "Grady Archie", "Designer")); db.Rows.Add(User(megan, "Megan Bowen", "Marketing Manager"));
         return db;
@@ -147,9 +152,24 @@ static class FlowTest
             Func<object, string> show = p => P(p, "Name") + "/" + P(p, "JobTitle") + "/" + P(p, "State");
             var requester = P(flow, "Requester");
             Check((string)P(requester, "Name") == "Tony Dai" && P(requester, "State").ToString() == "Requester", "requester is the approval's owner");
-            Check(steps.Count == 3 && people(0).Count == 1 && people(1).Count == 1 && people(2).Count == 1, "three steps, one person each (Megan's reassigned request left out): " + string.Join(" | ", steps.Select((s, i) => string.Join(",", people(i).Select(show)))));
+            Check(steps.Count == 3 && people(0).Count == 1 && people(1).Count == 1 && people(2).Count == 1, "three steps, one person each (Megan's reassigned request is not a person of its own): " + string.Join(" | ", steps.Select((s, i) => string.Join(",", people(i).Select(show)))));
             Check(show(people(0)[0]) == "Diego Siciliani/HR Manager/Approved", "step 1: Diego approved (answered on his behalf, so owned by Tony): " + show(people(0)[0]));
+            Check((string)P(people(0)[0], "Comment") == Comment.Trim() && P(people(1)[0], "Comment") == null && P(requester, "Comment") == null, "Diego's comment is read (trimmed); nobody else has one");
+            Check(db.Queries.Any(q => q.EntityName == "msdyn_flow_approvalresponse" && q.ColumnSet.Columns.Contains("msdyn_flow_approvalresponse_comments")), "the query asks for the comments");
+            var blank = Sequential(1); blank.Rows.Single(r => r.LogicalName == "msdyn_flow_approvalresponse")["msdyn_flow_approvalresponse_comments"] = " \n ";
+            var blankFlow = T("Services.ApprovalFlowService").GetMethod("Load").Invoke(Make("Services.ApprovalFlowService", blank), new object[] { approval });
+            var blankStep = ((System.Collections.IEnumerable)P(blankFlow, "Steps")).Cast<object>().First();
+            Check(P(((System.Collections.IEnumerable)P(blankStep, "People")).Cast<object>().Single(), "Comment") == null, "a blank comment counts as none");
             Check(show(people(1)[0]) == "Alex Wilber/Marketing Assistant/Waiting", "step 2: Alex is who it is waiting on: " + show(people(1)[0]));
+            Func<object, List<object>> earlier = p => ((System.Collections.IEnumerable)P(p, "ReassignedFrom")).Cast<object>().ToList();
+            Check(earlier(people(1)[0]).Select(show).SequenceEqual(new[] { "Megan Bowen/Marketing Manager/Reassigned" }) && earlier(people(0)[0]).Count == 0, "Alex got step 2 from Megan; nobody had Diego's before him");
+            Check(((System.Collections.IEnumerable)P(flow, "Everyone")).Cast<object>().Count() == 5, "photos are loaded for Megan too");
+            var twice = Sequential(1); var r1first = Guid.NewGuid();
+            twice.Rows.Add(Request(r1first, grady, 1, 192350000)); twice.Rows.Single(r => r.Id == r1old)["msdyn_flow_approvalrequest_reassignedfrom"] = new EntityReference("msdyn_flow_approvalrequest", r1first);
+            Func<Db, string> chain = d => { var f = T("Services.ApprovalFlowService").GetMethod("Load").Invoke(Make("Services.ApprovalFlowService", d), new object[] { approval }); var p = ((System.Collections.IEnumerable)P(((System.Collections.IEnumerable)P(f, "Steps")).Cast<object>().ElementAt(1), "People")).Cast<object>().Single(); return string.Join(" > ", earlier(p).Concat(new[] { p }).Select(x => P(x, "Name"))); };
+            Check(chain(twice) == "Grady Archie > Megan Bowen > Alex Wilber", "reassigned twice: everyone, first to last: " + chain(twice));
+            twice.Rows.Single(r => r.Id == r1first)["msdyn_flow_approvalrequest_reassignedfrom"] = new EntityReference("msdyn_flow_approvalrequest", r1old);
+            Check(chain(twice) == "Grady Archie > Megan Bowen > Alex Wilber", "requests that point at each other do not loop for ever");
             Check(show(people(2)[0]) == "Grady Archie/Designer/NotStarted", "step 3: Grady has not been reached: " + show(people(2)[0]));
 
             var done = Sequential(1); done.Rows.Single(r => r.Id == approval)["statecode"] = new OptionSetValue(1);
@@ -175,9 +195,15 @@ static class FlowTest
         var photos = System.Linq.Expressions.Expression.Lambda(photoFunc, body, lambdaParam).Compile();
         var chart = (string)renderMethod.Invoke(null, new object[] { flow, photos });
         Check(chart.Split(new[] { "Currently with" }, StringSplitOptions.None).Length == 2, "one 'Currently with' arrow, above the person it waits on");
-        var order = new[] { "Requested by", "Tony Dai", "Step 1", "Diego Siciliani", "HR Manager", "Approved", "Step 2", "Currently with", "Alex Wilber", "Marketing Assistant", "Step 3", "Grady Archie", "Designer", "Not started" }.Select(s => chart.IndexOf(s)).ToList();
+        var order = new[] { "Requested by", "Tony Dai", "Step 1", "Diego Siciliani", "HR Manager", "Approved", "Step 2", "Megan Bowen", "Reassigned", "class=\"down\"", "Currently with", "Alex Wilber", "Marketing Assistant", "Step 3", "Grady Archie", "Designer", "Not started" }.Select(s => chart.IndexOf(s)).ToList();
         Check(order.All(i => i >= 0) && order.SequenceEqual(order.OrderBy(i => i)), "left to right: requester, step 1, 2, 3; name then title under each circle");
         Check(chart.Contains("data:image/jpeg;base64,") && chart.Contains(">TD<") && chart.Contains(">GA<"), "photo where there is one, initials otherwise");
+        Check(chart.Split(new[] { "class=\"bubble\"" }, StringSplitOptions.None).Length == 2 && chart.IndexOf("class=\"bubble\"") > chart.IndexOf("Step 1") && chart.IndexOf("class=\"bubble\"") < chart.IndexOf("Step 2"), "one speech bubble, by Diego: nobody without a comment gets one");
+        Check(!chart.Contains("<b>now") && chart.Contains("&lt;b&gt;now"), "comments are HTML-encoded");
+        var commentText = T("Controls.WebContentControl").GetMethod("CommentText", F);
+        var longText = (string)commentText.Invoke(null, new object[] { "Ann", string.Join("\n", Enumerable.Range(1, 50).Select(i => "line " + i)) });
+        Check(longText.Contains("line 30") && !longText.Contains("line 31") && longText.EndsWith("too long to show here]"), "a very long comment is cut short and says so");
+        Check(((string)commentText.Invoke(null, new object[] { "Ann", string.Join(" ", Enumerable.Repeat("word", 60)) })).Split('\n').All(l => l.Length <= 80), "long lines wrap");
         var initials = html.GetMethod("Initials");
         Check((string)initials.Invoke(null, new object[] { "diego de la Vega" }) == "DV" && (string)initials.Invoke(null, new object[] { "Cher" }) == "C" && (string)initials.Invoke(null, new object[] { "" }) == "?", "initials: first and last word");
         var evil = New("Services.FlowPerson", "Name", "<script>x</script>", "State", Enum.Parse(T("Services.FlowState"), "Waiting"));
@@ -196,8 +222,43 @@ static class FlowTest
         Check(shown != null && shown.Contains("Currently with"), "chart is put in the pane once the page loads");
         var browser = pane.Controls.OfType<WebBrowser>().Single();
         var widths = browser.Document.GetElementsByTagName("div").Cast<HtmlElement>().Where(e => e.GetAttribute("className") == "circle").Select(e => { var r = e.OffsetRectangle; for (var p = e.OffsetParent; p != null; p = p.OffsetParent) r.Offset(p.OffsetRectangle.Location); return r; }).ToList();
-        Check(widths.Count == 4 && widths.All(r => r.Width == 56 && r.Height == 56) && widths.Select(r => r.Top).Distinct().Count() == 1 && widths.Zip(widths.Skip(1), (a, b) => b.Left > a.Left).All(x => x), "four 56px circles on one row, left to right: " + string.Join(" ", widths));
-        using (var shot = new Bitmap(host.ClientSize.Width, host.ClientSize.Height)) { browser.DrawToBitmap(shot, new Rectangle(Point.Empty, host.ClientSize)); shot.Save(System.IO.Path.Combine(args[1], "flow.png")); }
+        var row = widths.Where(r => r.Top == widths[0].Top).ToList();
+        Check(widths.Count == 5 && widths.All(r => r.Width == 56 && r.Height == 56) && row.Count == 4 && row.Zip(row.Skip(1), (a, b) => b.Left > a.Left).All(x => x) && widths[3].Left == widths[2].Left && widths[3].Top > widths[2].Bottom, "56px circles: four on one row, left to right, and Alex straight below Megan: " + string.Join(" ", widths));
+
+        Func<string, bool> picture = file => // saves how it looks, and says whether anything was drawn
+        {
+            for (var i = 0; i < 20; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
+            using (var shot = new Bitmap(host.ClientSize.Width, host.ClientSize.Height))
+            {
+                browser.DrawToBitmap(shot, new Rectangle(Point.Empty, host.ClientSize)); shot.Save(System.IO.Path.Combine(args[1], file));
+                return Enumerable.Range(0, shot.Width).Any(x => shot.GetPixel(x, widths[0].Top + 28).GetBrightness() < 0.6);
+            }
+        };
+        Check(picture("flow.png"), "the chart is drawn (flow.png)");
+        pane.GetType().GetMethod("ShowFlow", F).Invoke(pane, new object[] { chart });
+        Check(picture("flow-redrawn.png"), "and drawn again when photos arrive");
+
+        // hovering: real mouse-move messages sent to the page's window (the tooltip is cancelled as it opens, so nothing pops up on screen)
+        SetActiveWindow(host.Handle); // tooltips only open in the active window; does not take the focus from other programs
+        var popups = 0; ((ToolTip)pane.GetType().GetField("commentTip", F).GetValue(pane)).Popup += (o, e) => { popups++; e.Cancel = true; };
+        var page = browser.Handle; foreach (var child in new[] { "Shell Embedding", "Shell DocObject View", "Internet Explorer_Server" }) page = FindWindowEx(page, IntPtr.Zero, child, null) is IntPtr w && w != IntPtr.Zero ? w : page;
+        Func<string> tip = () => { return (string)pane.GetType().GetField("commentShown", F).GetValue(pane); };
+        Action<HtmlElement> hover = e =>
+        {
+            var r = e.OffsetRectangle; for (var p = e.OffsetParent; p != null; p = p.OffsetParent) r.Offset(p.OffsetRectangle.Location);
+            SendMessage(page, 0x200, IntPtr.Zero, (IntPtr)(((r.Top + r.Height / 2) << 16) | (r.Left + r.Width / 2))); // WM_MOUSEMOVE
+        };
+        Func<string, HtmlElement> byClass = c => browser.Document.GetElementsByTagName("div").Cast<HtmlElement>().First(e => e.GetAttribute("className") == c);
+        Check(tip() == null, "no comment shown until a bubble is hovered");
+        hover(byClass("bubble"));
+        Check(tip() == "Diego Siciliani commented:\n\nFine by me & \"HR\" <b>now</b>\nCheck the dates.", "hovering the bubble shows who commented and the comment as typed: " + tip());
+        hover(byClass("name"));
+        Check(tip() == null, "moving off the bubble hides it");
+        hover(byClass("bubble")); var before = tip();
+        pane.GetType().GetMethod("ShowFlow", F).Invoke(pane, new object[] { chart });
+        Check(before != null && tip() == null, "redrawing the chart hides it");
+        hover(byClass("bubble"));
+        Check(tip() != null && popups == 3, "and the new bubble works; the tooltip opened each time (" + popups + ")");
         pane.GetType().GetMethod("ShowMessage").Invoke(pane, new object[] { "Select an approval" });
         pane.GetType().GetMethod("ShowFlow", F).Invoke(pane, new object[] { chart });
         until = DateTime.Now.AddSeconds(3); while (DateTime.Now < until) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
