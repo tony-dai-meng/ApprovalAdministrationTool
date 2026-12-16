@@ -1,8 +1,8 @@
 # Test results
 
-<!-- Written by Tests/run-tests.ps1 on 2026-12-16 19:53:45 +11:00. Run it again to refresh. -->
+<!-- Written by Tests/run-tests.ps1 on 2026-12-16 19:58:18 +11:00. Run it again to refresh. -->
 
-Last run: **2026-12-16 19:53:45 +11:00** on commit `83d2691` + uncommitted changes, Debug build, took 40 s.
+Last run: **2026-12-16 19:58:18 +11:00** on commit `dfb445e` + uncommitted changes, Debug build, took 52 s.
 
 All 17 suites passed (417 checks).
 
